@@ -859,3 +859,36 @@ describe('the "Star on GitHub" link', () => {
   })
 })
 
+describe('GPUs and specs', () => {
+  const DEVICE = { index: 0, name: 'Example GPU', percent: 37, tempC: 61, usedMiB: 70_100, totalMiB: 126_976, shared: true, clockMHz: 2_410, maxClockMHz: 2_900, memClockMHz: 1_000, powerW: 88, powerLimitW: null, driver: '6.8.5' }
+  const system = (devices: (typeof DEVICE)[]) => ({ net: null, disk: null, gpu: { percent: 37 }, battery: null, devices })
+  const host = { hostname: null, platform: 'linux', arch: 'x64', cpuModel: 'Example CPU', cores: 32, uptimeSec: null, release: '6.1.0-test' }
+  const specs = { os: 'Example Linux 1.0', model: 'Example Tower', physicalCores: 16, maxMHz: 5_188 }
+  const keys = (root: FakeElement) => root.querySelector('.fm-sections')!.childNodes.map((n) => (n as FakeElement).getAttribute('data-key'))
+  const section = (root: FakeElement, key: string) => texts(root.querySelector(`[data-key="${key}"]`)!).join('|')
+
+  test('a basic machine read over SSH: its GPU after its memory, then what it is', () => {
+    const { root, handle } = mount(viewOf([local(), basic({ host, specs, system: system([DEVICE]) })]))
+    handle.show('env-a')
+    assert.deepEqual(keys(root).slice(0, 4), ['cpu', 'memory', 'gpu', 'facts:Specs'])
+    const gpu = section(root, 'gpu')
+    for (const part of ['Example GPU', '37%', 'Shared memory', '68.5 GB / 124 GB', '61 °C', '88 W', '2410 / 2900 MHz', '1000 MHz']) assert.ok(gpu.includes(part), `${part} in ${gpu}`)
+    const facts = section(root, 'facts:Specs')
+    for (const part of ['Example Tower', 'Example Linux 1.0', '6.1.0-test · x64', '16 cores · 32 threads · up to 5.2 GHz', '124 GB shared · driver 6.8.5']) assert.ok(facts.includes(part), `${part} in ${facts}`)
+  })
+
+  test('several GPUs are numbered, and alike ones are one row of the specs', () => {
+    const { root, handle } = mount(viewOf([local(), machine({ system: system([DEVICE, { ...DEVICE, index: 1, percent: null as never }]) })]))
+    handle.show('env-a')
+    assert.ok(section(root, 'gpu').includes('2 GPUs') && section(root, 'gpu').includes('1 · Example GPU'))
+    assert.ok(section(root, 'facts:Specs').includes('2 × Example GPU'))
+  })
+
+  test('nothing known but cores and memory: those; why SSH failed; and hostile text stays text', () => {
+    const { root, handle } = mount(viewOf([local(), basic({ sshProblem: `Permission denied ${XSS}`, specs: { os: XSS } })]))
+    handle.show('env-a')
+    assert.deepEqual(keys(root).slice(0, 4), ['cpu', 'memory', 'ssh-problem', 'facts:Specs'])
+    assert.ok(section(root, 'ssh-problem').includes('Permission denied <img'))
+    assert.equal(root.querySelector('img'), null)
+  })
+})

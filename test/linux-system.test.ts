@@ -613,7 +613,7 @@ describe('LinuxSystemReader', () => {
     pc.state.smi = '3\n91\n'
     await pc.reader.refresh()
     assert.deepEqual(pc.state.runs, [[NVIDIA_SMI_PATH, ...NVIDIA_SMI_ARGS]])
-    assert.deepEqual(pc.state.runs[0], ['/usr/bin/nvidia-smi', '--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'])
+    assert.deepEqual(pc.state.runs[0], ['/usr/bin/nvidia-smi', ...NVIDIA_SMI_ARGS])
     assert.equal(pc.reader.snapshot()!.gpu?.percent, 91, 'the busiest of the AMD card (20) and the NVIDIA ones')
     // nvidia-smi fails: the AMD figure still stands.
     pc.state.smi = null

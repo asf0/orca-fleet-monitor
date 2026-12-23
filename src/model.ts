@@ -103,6 +103,52 @@ export type GpuReading = {
   ageMs?: number
 }
 
+/** One GPU, as its driver's own tool reports it: `nvidia-smi` (Linux, and a Windows computer with no
+ *  battery) or AMD's `amd-smi` (Linux). A figure the GPU does not report is null; memory may be
+ *  there when utilisation is not (an NVIDIA card split with MIG). */
+export type GpuDevice = {
+  /** The tool's own number for it. */
+  index: number
+  name: string
+  percent: number | null
+  /** Whole °C. */
+  tempC: number | null
+  usedMiB: number | null
+  totalMiB: number | null
+  /** The memory is the computer's own, which the GPU shares (a GPU inside the CPU). */
+  shared: boolean
+  /** The graphics clock now and at most, and the memory clock, in MHz. */
+  clockMHz: number | null
+  maxClockMHz: number | null
+  memClockMHz: number | null
+  /** Watts drawn, and the most it may draw. */
+  powerW: number | null
+  powerLimitW: number | null
+  /** Its driver's version, where the tool gives one. */
+  driver: string | null
+}
+
+/** What a machine is (src/specs.ts); each absent where it could not be read. The rest of what the
+ *  panel's Specs section shows (CPU, threads, RAM, disks, GPUs) is in the readings. */
+export type MachineSpecs = {
+  /** "Ubuntu 24.04.1 LTS", "macOS 15.1", "Windows 11 Pro". */
+  os?: string
+  /** "Dell Inc. Precision 7960 Tower", "Mac14,6". */
+  model?: string
+  physicalCores?: number
+  /** The CPU's highest clock. */
+  maxMHz?: number
+}
+
+/** A machine read over SSH (src/ssh.ts), for one whose Orca cannot run Fleet Monitor. */
+export type SshReading = {
+  /** Worker clock. */
+  at: number
+  specs: MachineSpecs | null
+  host: { platform: string | null; arch: string | null; release: string | null; cpuModel: string | null }
+  devices: GpuDevice[]
+}
+
 /** The CPU's and the GPU's temperature, in whole °C, each null where it could not be read (1.5).
  *  A Mac: the SMC, the hottest CPU core and the hottest GPU sensor of its chip's keys. Linux:
  *  hwmon (`coretemp`, `k10temp`, a SoC's zones; `amdgpu`, `nouveau`, `i915`, `xe`) and
@@ -160,6 +206,8 @@ export type MacSystem = {
   net: NetReading | null
   disk: DiskReading | null
   gpu: GpuReading | null
+  /** Each GPU on its own; absent where no tool lists them. */
+  devices?: GpuDevice[]
   battery: BatteryReading | null
   /** CPU and GPU temperature (1.5); absent where none could be read. */
   temp?: TempReading | null
@@ -190,6 +238,7 @@ export type LocalSample = {
   macMemory?: MacMemory | null
   /** On a Mac, its network, disk, GPU and battery (1.2); absent elsewhere. */
   system?: MacSystem | null
+  specs?: MachineSpecs | null
 }
 
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
@@ -218,6 +267,7 @@ export type BeaconRecord = {
   /** From a machine whose Fleet Monitor reads them (1.2 on a Mac, 1.3 on Linux and Windows);
    *  absent or null otherwise. */
   system?: MacSystem | null
+  specs?: MachineSpecs | null
   /** The beacon says its writer also publishes process lines (publishing on; 1.2 on a Mac, 1.3 on
    *  Linux and Windows). */
   publishesProcesses?: boolean
@@ -444,7 +494,12 @@ export type MachineState = {
     cpuModel: string | null
     cores: number | null
     uptimeSec: number | null
+    /** The kernel's version (`os.release()`); absent while not known. */
+    release?: string
   }
+  specs?: MachineSpecs
+  /** Set for a paired machine that is to be read over SSH and could not be, or only in part: why. */
+  sshProblem?: string
   cpu: {
     /** Whole-machine busy percent: measured (`sampler`, `beacon`) or estimated from load (`load`).
      *  An estimate is never used to judge health. With `load` and null, the machine reports no

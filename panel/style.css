@@ -1091,6 +1091,55 @@ body {
   border-radius: 2px;
 }
 
+/* The GPUs one by one: name and utilisation, a memory bar, then figures as many to a row as fit. */
+.fm-gpus {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fm-gpu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fm-gpu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.fm-gpu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-gpu-pct {
+  font-family: var(--fm-mono);
+  font-weight: 600;
+}
+.fm-gpu-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+.fm-gpu-facts dt {
+  font-size: 10px;
+  color: var(--fm-muted-fg);
+}
+.fm-gpu-facts dd {
+  margin: 0;
+  font-family: var(--fm-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 /* Basic tier: install Fleet Monitor there */
 .fm-install {
   grid-column: 1 / -1;

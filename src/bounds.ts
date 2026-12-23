@@ -18,6 +18,8 @@ export const TEXT_LIMITS = {
 export const COUNT_LIMITS = {
   /** `orca environment list`: each entry becomes a polled machine. */
   environments: 64,
+  /** GPUs on one machine. */
+  gpus: 16,
   /** `orca diagnostics memory`: workspaces on one machine (only the busiest few are shown). */
   workspaces: 1_000,
   /** `orca plugin list`: plugins on one machine. */

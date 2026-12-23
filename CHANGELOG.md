@@ -2,6 +2,17 @@
 
 Each release's notes. Releases before 1.4.0 have theirs on the [releases page](https://github.com/mswdev/orca-fleet-monitor/releases).
 
+## Unreleased
+
+Each GPU's memory, clocks and power, what each machine is, and both for headless servers over SSH.
+
+- A machine's detail lists each GPU with its utilisation, memory, temperature, power draw and limit, and clocks, under a 30-minute chart. NVIDIA GPUs come from `nvidia-smi` (Linux, and Windows computers without a battery), AMD ones from `amd-smi` (Linux). A GPU inside the CPU shows the memory it shares with the computer, not its few hundred MB of VRAM.
+- On Linux an AMD GPU's utilisation now comes from `amd-smi` where it is installed, else from the driver as before.
+- A new Specs section: model, operating system, CPU, cores and threads, RAM, GPUs and storage. The chip and the number of cores moved there from System.
+- A new setting, **SSH for headless machines**, reads the GPUs and specs of paired machines on Orca's headless server, which cannot run Fleet Monitor. It is off until you fill it in, and uses your own `ssh` and keys.
+- A paired machine sends its GPUs and specs in its beacon. Older versions ignore them.
+- The new setting counts as new access, so Orca asks you to approve the update.
+
 ## 1.6.1
 
 Fleet Monitor in every language Orca comes in.

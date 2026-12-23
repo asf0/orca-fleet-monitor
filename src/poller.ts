@@ -37,7 +37,7 @@ import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './mer
 import { readProcessLog, type ProcessRecord } from './process-line.ts'
 import { largestProcess } from './processes.ts'
 import { t } from '../panel/i18n.mjs'
-import type { BeaconRecord, DiagnosticsSample, FleetMode, LocalSample, LostReading, MacMemory, MachineState, TopProcess } from './model.ts'
+import type { BeaconRecord, DiagnosticsSample, FleetMode, LocalSample, LostReading, MacMemory, MachineState, SshReading, TopProcess } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -143,6 +143,8 @@ export type PollerDeps = {
   /** This computer's process lists (src/monitor.ts): when the newest was taken (worker clock),
    *  and the process using the most memory, last known, with when its figure was read. */
   localProcesses?: () => { takenAt: number | null; lastLargest: { largest: TopProcess; at: number } | null } | null
+  /** What SSH last gave for a paired machine, and what went wrong (src/ssh.ts). */
+  ssh?: (id: string) => { reading: SshReading | null; problem: string | null } | null
   log?: (message: string) => void
 }
 
@@ -1230,7 +1232,8 @@ export class FleetPoller {
       platform: slot.kind === 'local' ? (this.deps.localPlatform ?? null) : null,
       processLine: slot.kind === 'local' ? this.localProcessList() : slot.processes ? { takenAt: slot.processes.takenAt } : null,
       lastLargest: slot.kind === 'local' ? (this.localProcessesNow()?.lastLargest ?? null) : slot.lastLargest,
-      orcaVersion: slot.orcaVersion
+      orcaVersion: slot.orcaVersion,
+      ssh: slot.kind === 'remote' ? (this.deps.ssh?.(slot.id) ?? null) : null
     })
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)
@@ -1270,6 +1273,14 @@ export class FleetPoller {
   /** This computer read its process list: its largest process may have changed. */
   onLocalProcesses(): void {
     const slot = this.slots.get(LOCAL_ID)
+    if (!slot) return
+    this.remerge(slot, false)
+    this.changed()
+  }
+
+  /** SSH read a machine, or could not. */
+  onSshChange(id: string): void {
+    const slot = this.slots.get(id)
     if (!slot) return
     this.remerge(slot, false)
     this.changed()

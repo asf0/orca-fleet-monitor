@@ -13,7 +13,8 @@
 //   battery   `bat` about once a minute: power line, charge, charging or not, time remaining
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
 //             own sensor; and, on a computer with no battery, nvidia-smi.exe about every 30 s, run
-//             by itself rather than through PowerShell: the hottest NVIDIA GPU. A laptop's is not
+//             by itself rather than through PowerShell: the hottest NVIDIA GPU, and each one's
+//             utilisation, memory, clocks and power. A laptop's is not
 //             asked: its NVIDIA GPU sleeps while the integrated one works, and nvidia-smi would
 //             wake it, which Windows gives no plain way to tell beforehand. Other GPUs' sensors
 //             are only reached through native code (see src/win-host.ts)
@@ -29,12 +30,13 @@
 // GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmiTemp } from './linux-system.ts'
+import { NVIDIA_SMI_MAX_BYTES, NvidiaQuery, parseNvidiaDevices } from './gpu-devices.ts'
+import { parseNvidiaSmiTemp } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
 import { diskSpaceOf, due, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, systemSnapshot, VOLUME_NAME_MAX, type Held, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
-import type { BatteryReading, MacSystem, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
+import type { BatteryReading, GpuDevice, MacSystem, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
 import { PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
 /** How long PowerShell has to answer one request. Long, because a slow answer costs nothing
@@ -245,6 +247,8 @@ export class WindowsSystemReader {
   /** nvidia-smi's hottest GPU (a computer with no battery only), the places it may be that are
    *  still worth trying, and its runs in a row that gave no temperature. */
   private nvidiaTemp: Held<number | null> | null = null
+  private readonly nvidia = new NvidiaQuery()
+  private devices: Held<GpuDevice[]> | null = null
   private nvidiaTriedAt = Number.NEGATIVE_INFINITY
   private nvidiaPaths: string[]
   private nvidiaFailures = 0
@@ -298,7 +302,7 @@ export class WindowsSystemReader {
   snapshot(): MacSystem | null {
     if (this.platform !== 'win32') return null
     const now = this.mono()
-    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, battery: this.battery, temp: heldTemp(this.temp, this.nvidiaTemp, now) }, now)
+    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, devices: [this.devices], battery: this.battery, temp: heldTemp(this.temp, this.nvidiaTemp, now) }, now)
     const memory = this.memory
     const age = memory ? Math.max(0, Math.round(now - memory.at)) : null
     if (!memory || age === null || age > WIN_MEMORY_MAX_AGE_MS) return system
@@ -406,7 +410,7 @@ export class WindowsSystemReader {
   private async readNvidia(now: number): Promise<void> {
     this.nvidiaTriedAt = now
     while (this.nvidiaPaths.length > 0) {
-      const out = await this.exec(this.nvidiaPaths[0]!, NVIDIA_SMI_ARGS, { timeout: NVIDIA_SMI_TIMEOUT_MS, maxBuffer: NVIDIA_SMI_MAX_BYTES, env: this.childEnv })
+      const out = await this.nvidia.run(this.exec, this.nvidiaPaths[0]!, { timeout: NVIDIA_SMI_TIMEOUT_MS, maxBuffer: NVIDIA_SMI_MAX_BYTES, env: this.childEnv })
       if (isMissing(out.error)) {
         this.nvidiaPaths.shift()
         continue
@@ -415,6 +419,8 @@ export class WindowsSystemReader {
       this.nvidiaFailures = c === null ? this.nvidiaFailures + 1 : 0
       // A run that gives nothing carries the last figure until it is too old.
       if (c !== null) this.nvidiaTemp = { value: c, at: this.mono() }
+      const listed = out.error ? null : parseNvidiaDevices(out.stdout)
+      if (listed && listed.length > 0) this.devices = { value: listed, at: this.mono() }
       return
     }
   }

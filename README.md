@@ -6,7 +6,7 @@
 
 <p>
 <b>A system monitor for every machine your Orca reaches.</b><br>
-Live CPU, memory, per-core load and the busiest workspaces for this computer and every paired Orca server, in one sidebar panel. It runs over Orca's own pairing, with no SSH.
+Live CPU, memory, per-core load and the busiest workspaces for this computer and every paired Orca server, in one sidebar panel. It runs over Orca's own pairing, and needs no SSH (which is there, off by default, for [headless servers' GPUs](#gpus-and-specs-of-a-headless-server)).
 </p>
 
 <p>
@@ -67,6 +67,8 @@ The panel opens on an overview with one card per machine. Click a card for that 
 
 - Each card has the machine's health, its CPU and memory, a 30-minute sparkline of each, and how long ago its newest reading came, counting up every second until the next one arrives.
 - The detail has CPU and memory charts of the last 30 minutes. Each part of a line is drawn in the colour of the level it was at, faint bands mark the thresholds that health is judged on, a soft band behind the line shows each minute's lowest and highest reading, and the peak is marked where it happened. Point at a chart, or tab to it and use the arrow keys, to read any minute. The detail also has the load on every core (P-cores and E-cores apart on Apple silicon), the five busiest workspaces, load averages, uptime, the chip, and what Orca itself is using.
+- The detail lists each GPU with its utilisation, memory, temperature, power draw and limit, and core and memory clocks, under a chart of the busiest one's last 30 minutes. Linux reads NVIDIA GPUs with `nvidia-smi` and AMD ones with `amd-smi`, which has to be installed; a Windows computer without a battery reads NVIDIA GPUs. A GPU inside the CPU (a Ryzen AI Max's, say) shows the memory it shares with the computer. A figure a GPU does not report is a dash.
+- **Specs** says what the machine is: its model, operating system and kernel, CPU with its cores, threads and highest clock, RAM, GPUs with their memory and driver, and storage. A basic machine has its cores and RAM.
 - On a machine running Fleet Monitor, the System section has the CPU's and the GPU's temperature, in °C, or in °F with **Temperatures in Fahrenheit** on. They are read without administrator rights and with nothing to install: on a Mac from its SMC, on Linux from the kernel's hardware sensors and `nvidia-smi`. Windows gives the CPU's own sensor only with administrator rights, so a Windows machine has its hottest ACPI thermal zone instead, labelled as one, and a Windows desktop with an NVIDIA GPU has that GPU's from `nvidia-smi`. A figure a machine does not report has no row. [Requirements and limits](#requirements-and-limits) has what each platform gives.
 - On a Mac running Fleet Monitor, memory is real RAM usage with its breakdown, swap and the kernel's pressure level. On a Windows computer running it, memory has the figures from Task Manager's memory page. [Memory](#memory) has the details.
 - On any machine running Fleet Monitor, the detail has two tabs. **Overview** is everything above. **Activity** has network, disk, GPU and battery readings and the machine's processes, to search and sort. [Activity](#activity) has the details.
@@ -91,7 +93,7 @@ To add a machine, pair it in Orca under **Settings → Remote Orca servers → A
 
 A paired server appears at the basic level as soon as Orca reaches it. Install Fleet Monitor on that server too and it moves to the full level. This computer is always full.
 
-A server that runs Orca's headless server instead of the desktop app stays at basic for now. That server does not load plugins yet, so Fleet Monitor cannot be installed on it. This covers a WSL host, the server-only Linux install, and `orca serve` on Linux, which uses it by default.
+A server that runs Orca's headless server instead of the desktop app stays at basic for now. That server does not load plugins yet, so Fleet Monitor cannot be installed on it. This covers a WSL host, the server-only Linux install, and `orca serve` on Linux, which uses it by default. Its GPUs and specs can still be read [over SSH](#gpus-and-specs-of-a-headless-server).
 
 <p align="center">
   <picture>
@@ -114,6 +116,7 @@ A server that runs Orca's headless server instead of the desktop app stays at ba
 | Memory | What Orca reports: memory used, or for a Mac its memory-pressure percentage, labelled "memory pressure" | RAM used out of the total. On a Mac, also its breakdown, swap and the kernel's pressure level. On Windows, also available, committed, cached and the two pools |
 | Network, disk, GPU and battery | No | Yes, each where the machine reports it |
 | CPU and GPU temperature | No | Yes, each where the machine reports it |
+| Each GPU's memory, clocks and power; the machine's specs | Only [over SSH](#gpus-and-specs-of-a-headless-server) | Yes, each where the machine reports it |
 | Processes | No | Every process on this computer, the busiest 60 or so on a paired server |
 | Busiest workspaces | Yes | Yes |
 | Orca's own CPU and memory | Yes | Yes |
@@ -130,6 +133,22 @@ How each level is read:
 While a panel is open, Fleet Monitor checks basic machines about every 30 seconds for a newly installed copy, so a machine moves to full shortly after you install it there. If a full machine's readings stop arriving, it goes back to basic, within about 20 seconds while a panel is open, and returns to full when they start again.
 
 If a machine stays at basic after you install Fleet Monitor on it, its detail screen says why. Either the plugin is installed there but not running, or it is running and its readings are not arriving, which usually means **Publish this machine's readings** is off on that machine.
+
+### GPUs and specs of a headless server
+
+Orca itself reports nothing about a machine's GPU, and its headless server cannot run Fleet Monitor. For such a machine, this computer can ask over SSH instead. It is off until you fill in **SSH for headless machines** in Fleet Monitor's settings with the machine's name in Orca and an alias from your `~/.ssh/config` or a `user@host`:
+
+```
+gpu-box = gpu-box, lab = ubuntu@192.168.1.20
+```
+
+- Connect to each machine once from a terminal first (`ssh gpu-box`). Fleet Monitor never accepts a new key for that machine and never answers a password prompt, so you need a key that works without typing anything, from a file or your key agent. (A jump host in your `~/.ssh/config` goes by that file's own rules.)
+- It is read about every 15 seconds, only while a panel is open, and only while that machine has no Fleet Monitor of its own sending readings. The machine stays at the basic level, and CPU and memory still come from Orca.
+- For an AMD GPU, install `amd-smi` there and add your user to the `render` and `video` groups.
+- If two paired machines have the same name, use the id `orca environment list` shows instead.
+- When it does not work, the machine's detail says why. It is tried again after a minute, then less and less often, or after 10 minutes when the key or the host key was refused, and at once when you save the settings. An entry that is not the name of one paired machine is noted in the plugin's log (`orca plugin logs`).
+
+It is meant for Linux machines. [What the plugin is allowed to do](#in-the-background) has exactly what it runs.
 
 ## Memory
 
@@ -263,6 +282,7 @@ On a Linux desktop, type `orca-ide` where these commands say `orca`.
 | Show Star on GitHub | On | Shows the Star on GitHub link at the foot of the panel. Turn it off to hide it; the version number stays. |
 | Alert when memory runs short | On | Sends a desktop notification when a machine's memory reaches Strained or Critical, or when it stops answering while its memory is short. [Memory alerts](#memory-alerts) has the details. |
 | Orca CLI path | Empty | Leave it empty to find the CLI that ships with this Orca. On Windows that is `orca.exe`; a path to `orca.cmd` uses the `orca.exe` beside it. |
+| SSH for headless machines | Empty | Reads the GPUs and specs of machines that run Orca's headless server with your own `ssh`: `machine = ssh-alias`, with commas between. Empty, SSH is never used. [GPUs and specs of a headless server](#gpus-and-specs-of-a-headless-server) has the details. |
 | Publish this machine's readings | On | Writes a short reading to this plugin's log every 5 seconds, so a paired desktop can show this machine at the full level. It also writes the names and owners of its top processes about every 30 seconds. |
 | Monitor in the background | On | Reads machines on the slow interval while no panel is open, to keep the status bar current and to send memory alerts for paired machines. Off, paired machines alert only while a panel is open. |
 
@@ -305,6 +325,8 @@ With **Publish this machine's readings** on, which is the default, the worker wr
 - the load averages, and the memory figures listed under [Memory](#memory);
 - the network, disk, GPU and battery readings listed under [Activity](#activity), including the name of the network interface in use and the names of its local disks;
 - the CPU's and the GPU's temperature, or on Windows the thermal zone's and an NVIDIA GPU's;
+- on Linux, and on a Windows computer without a battery, each GPU's name, utilisation, memory, temperature, clocks and power, and their driver's version;
+- the machine's model, operating system, number of physical cores and highest CPU clock;
 - the version of Fleet Monitor it runs;
 - a random id for the worker run, a sequence number and the time.
 
@@ -312,7 +334,7 @@ About every 30 seconds it also writes a line starting `FLEETPS1` with its top pr
 
 The same log gets one line for each memory alert the machine shows, with the alert's title, which names the machine the alert is about, and whether Orca delivered it.
 
-Anyone who can read that machine's plugin logs can read these lines. That means someone on that machine, and any Orca paired with it (`orca plugin logs <key> --environment <machine>`). Nothing is sent anywhere else, and the panel makes no network requests. With the setting off, other machines show this one at the basic level.
+Anyone who can read that machine's plugin logs can read these lines. That means someone on that machine, and any Orca paired with it (`orca plugin logs <key> --environment <machine>`). Nothing is sent anywhere else, and the panel makes no network requests. The worker makes none of its own either, except to machines you list under **SSH for headless machines**. With the setting off, other machines show this one at the basic level.
 
 <details>
 <summary>What the plugin is allowed to do</summary>
@@ -322,7 +344,9 @@ Fleet Monitor is a full-access (`trusted-worker`) plugin: its worker runs as a N
 - It asks for two capabilities: `settings:own`, and `notifications:show` for the memory notifications. It adds one panel, one status bar item and two commands, **Show Fleet Monitor** and **Fleet Monitor: Send a test alert**.
 - It runs these Orca CLI commands, all read-only: `environment list`, `host list`, `diagnostics memory`, `plugin list`, `plugin logs` and `status`. The last four also run against paired servers.
 - It runs `plugin open` on this machine when you click the status bar item.
-- On macOS it runs `vm_stat` and `sysctl` with each 5-second reading, to measure memory, swap and memory pressure, and `sysctl -n hw.perflevel0.logicalcpu hw.perflevel1.logicalcpu` once, to learn which cores are which. It also runs `ps` and `top` for the process list, `netstat` and `route` for the network, `ioreg` for disk traffic and the GPU, `mount` once a minute for the list of disks, `pmset` for the battery, and `osascript` every 30 seconds for the temperatures, with a short script that reads its chip's temperature keys from the SMC (it asks the SMC for nothing but a key's type and its value). On Linux it reads files under `/proc` and `/sys`, among them the name of each process's executable, and `/etc/passwd` for the names of process owners, and runs `nvidia-smi` for the GPU's utilisation and temperature when an NVIDIA driver is loaded and `zfs list` once a minute when a ZFS pool is mounted. On Windows it keeps one Windows PowerShell process running and asks it for the memory, network, disk, drive, GPU, battery, thermal zone and process figures, which come from .NET, the system's performance counters and, for the list of drives once a minute, WMI's `Win32_Volume`. On a Windows computer with no battery it runs NVIDIA's `nvidia-smi.exe` every 30 seconds, where NVIDIA's driver has put it, for the GPU's temperature. It runs `qprocess *` for the names of process owners, at most every 2 seconds and usually every 10, and `taskkill` to end a CLI call that timed out.
+- For machines you list under **SSH for headless machines**, and no others, it runs this computer's `ssh` with one fixed command (`sshCommand` in `src/ssh.ts`). There the command runs `nvidia-smi`, `amd-smi metric` and `amd-smi static`, and reads files under `/proc`, `/sys` and `/etc/os-release`. It writes and installs nothing, and leaves a GPU that is asleep alone. `ssh` runs with `BatchMode` and `StrictHostKeyChecking` on and agent, X11 and port forwarding off. Because Orca does not pass `SSH_AUTH_SOCK` to plugins, the worker finds your key agent again with `launchctl getenv SSH_AUTH_SOCK` on macOS, or `systemctl --user show-environment` and its usual places under `/run/user` on Linux.
+- On macOS it runs `vm_stat` and `sysctl` with each 5-second reading, to measure memory, swap and memory pressure, and `sysctl -n hw.perflevel0.logicalcpu hw.perflevel1.logicalcpu` once, to learn which cores are which. It also runs `ps` and `top` for the process list, `netstat` and `route` for the network, `ioreg` for disk traffic and the GPU, `mount` once a minute for the list of disks, `pmset` for the battery, and `osascript` every 30 seconds for the temperatures, with a short script that reads its chip's temperature keys from the SMC (it asks the SMC for nothing but a key's type and its value). On Linux it reads files under `/proc` and `/sys`, among them the name of each process's executable, and `/etc/passwd` for the names of process owners, and runs `nvidia-smi` and `amd-smi` for the GPUs when an NVIDIA or an AMD driver is loaded and `zfs list` once a minute when a ZFS pool is mounted. On Windows it keeps one Windows PowerShell process running and asks it for the memory, network, disk, drive, GPU, battery, thermal zone and process figures, which come from .NET, the system's performance counters and, for the list of drives once a minute, WMI's `Win32_Volume`. On a Windows computer with no battery it runs NVIDIA's `nvidia-smi.exe` every 30 seconds, where NVIDIA's driver has put it, for each GPU's readings. It runs `qprocess *` for the names of process owners, at most every 2 seconds and usually every 10, and `taskkill` to end a CLI call that timed out.
+- Once at each start, for the specs, it runs `sw_vers -productVersion` and `sysctl -n hw.model hw.physicalcpu` on macOS, and on Linux reads `/etc/os-release` and files under `/sys/class/dmi` and `/sys/devices/system/cpu`.
 
 </details>
 
@@ -349,6 +373,7 @@ Fleet Monitor treats a paired server, the CLI's answers about it and the lines i
 - History covers the last 30 minutes. The worker keeps it in memory, so it starts again whenever Orca or the plugin restarts. So does what it has already alerted about: after a restart, a machine that is still short of memory alerts again.
 - When a machine reaches the full level, the readings still in its log, about the last 14 minutes on a machine that also publishes its processes (16 otherwise), fill the gaps in its history. They are added only where there is no reading yet.
 - The Activity tab (network, disk, GPU, battery and processes) needs Fleet Monitor 1.2 or later on a Mac and 1.3 or later on Linux and Windows. That goes for both ends: the paired machine's copy reads the figures, and this computer's copy shows them. A 1.2 desktop shows a 1.3 Linux or Windows server's network, disk, GPU and battery, but no processes. On a Windows machine where PowerShell or the performance counters are not available to Fleet Monitor (a locked-down machine, or a standard user's background service), Activity has disk space and little else, and the panel says why.
+- Each GPU's memory, clocks and power, and most of the specs, need this version on both ends. `amd-smi` was checked on one machine, a Radeon 8060S (Ryzen AI Max+ 395) with ROCm 10.1, over SSH. Discrete AMD cards follow AMD's source and NVIDIA's figures recorded output; neither has been checked on real hardware yet. A Mac's GPU, an Intel one, and an AMD one on Windows have no memory, clocks or power.
 - Temperatures need Fleet Monitor 1.5 or later on the machine and on this computer. What each platform gives:
   - A Mac: the hottest CPU core and the hottest GPU sensor, from the SMC keys its chip has, as the [Stats](https://github.com/exelban/stats) app lists them for the M1 to M6, the A18 Pro and Intel Macs. A chip not on that list has no temperature rows. Some GPUs switch their sensors off when idle (an M2 Pro's within a second; an M1 Max's do not), and the row then reads "–" and "idle". An M2 Max's cores do the same while it is quiet, so on an M2 the CPU row then comes from sensors beside the cores that read the whole time, which read within a degree of the hottest core under load. The keys were checked on an M1 Max and an M2 Max; the other chips' have not been checked on real hardware.
   - Linux: the CPU from `coretemp`, `k10temp`, `zenpower` or a SoC's thermal zones (a Raspberry Pi's, a Rockchip RK3588's), else the CPU's thermal zone. The GPU from `amdgpu`, `nouveau`, `i915`, `xe` or a SoC's GPU zone, and from `nvidia-smi` in the run that already reads its utilisation. A GPU that is asleep is not woken to be asked.
@@ -408,7 +433,7 @@ node tools/preview/shoot-capture.mjs --file .orca/captures/here.json --out /tmp/
 
 ### Layout
 
-- `src/` is the worker: sampler, beacon, poller, merge, health, history, bridge, bounds, settings and status bar. It schedules on its own steady clock (`steadyClock` in `src/worker.ts`), which a wall clock set back does not move. Network, disk, GPU, battery and processes have one set of readers per platform: `mac-system.ts` and `processes.ts`, `linux-system.ts` and `linux-processes.ts`, and `win-system.ts` and `win-processes.ts` with the PowerShell process they share in `win-host.ts`.
+- `src/` is the worker: sampler, beacon, poller, merge, health, history, bridge, bounds, settings and status bar. It schedules on its own steady clock (`steadyClock` in `src/worker.ts`), which a wall clock set back does not move. Network, disk, GPU, battery and processes have one set of readers per platform: `mac-system.ts` and `processes.ts`, `linux-system.ts` and `linux-processes.ts`, and `win-system.ts` and `win-processes.ts` with the PowerShell process they share in `win-host.ts`. `gpu-devices.ts` and `amd-smi.ts` read each GPU, `specs.ts` what the machine is, and `ssh.ts` both of a headless machine.
 - `panel/` is plain HTML, CSS and JavaScript modules. `i18n.mjs` says everything, the worker's words included, from one file per language in `panel/locales/`. `fleet-binding.mjs` keeps the fleet current and turns it into the panel's model, `view.mjs` draws that model, `activity.mjs` draws the Activity tab and the memory line from its own view-model, and `style.css` holds the design.
 - `test/` has unit tests for both, run by `orca plugin test`. The panel's drawing is tested in a small fake DOM (`test/fake-dom.ts`) that refuses to parse any string as markup.
 - `media/` has the icon, cover and screenshots the manifest lists, and `media/readme/` the images on this page.

@@ -1,6 +1,8 @@
 // Merges what we know about one machine (local sample, Orca diagnostics, remote beacon) into
 // the single model the panel and status bar read.
+import { highest } from './gpu-devices.ts'
 import { assessHealth, macFiguresFresh, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { SYSTEM_MAX_AGE } from './mac-system.ts'
 import type {
   BeaconRecord,
   BeaconState,
@@ -12,6 +14,7 @@ import type {
   MacSystem,
   MachineState,
   ProcessAvailability,
+  SshReading,
   TopProcess
 } from './model.ts'
 import { topWorkspaces } from './parse.ts'
@@ -60,6 +63,9 @@ export type MergeInput = {
   lastLargest?: { largest: TopProcess; at: number } | null
   /** The version of Orca it runs, from `orca status`; null or absent while not known. */
   orcaVersion?: string | null
+  /** What SSH gave for it (src/ssh.ts), where the person linked it to an alias, and why it gave
+   *  nothing or not all. Used only while the machine's own Fleet Monitor says nothing. */
+  ssh?: { reading: SshReading | null; problem: string | null } | null
 }
 
 /** A last-known largest process older than this is no longer shown. */
@@ -121,6 +127,8 @@ export function mergeMachine(input: MergeInput): MachineState {
   const beacon = input.beacon ?? null
   const fresh = beacon?.fresh && beacon.latest ? beacon.latest : null
   const known = local ?? beacon?.latest ?? null
+  const ssh = input.kind === 'remote' && !fresh ? (input.ssh ?? null) : null
+  const seen = ssh?.reading?.host ?? null
 
   let cpu: MachineState['cpu'] = { percent: null, source: null, perCore: null, groups: null }
   if (local?.cpu) {
@@ -213,11 +221,12 @@ export function mergeMachine(input: MergeInput): MachineState {
     error: input.error,
     host: {
       hostname: known?.hostname || null,
-      platform: known?.platform || (input.kind === 'local' ? input.platform || null : null),
-      arch: known?.arch || null,
-      cpuModel: known?.cpuModel || null,
+      platform: known?.platform || (input.kind === 'local' ? input.platform || null : (seen?.platform ?? null)),
+      arch: known?.arch || (seen?.arch ?? null),
+      cpuModel: known?.cpuModel || (seen?.cpuModel ?? null),
       cores: known?.cores ?? diag?.host.cores ?? null,
-      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null
+      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null,
+      ...releaseOf(known?.release || seen?.release)
     },
     cpu,
     memory,
@@ -240,8 +249,11 @@ export function mergeMachine(input: MergeInput): MachineState {
   }
   // Network, disk, GPU and battery: this computer's sampler, or a fresh beacon from a machine
   // whose Fleet Monitor reads them (1.2 on a Mac, 1.3 on Linux and Windows).
-  const system = local ? (local.system ?? null) : fresh ? (fresh.system ?? null) : null
+  const system = local ? (local.system ?? null) : fresh ? (fresh.system ?? null) : online ? sshSystem(ssh?.reading ?? null, input.now) : null
   if (system) state.system = system
+  const specs = known?.specs ?? ssh?.reading?.specs ?? null
+  if (specs) state.specs = specs
+  if (ssh?.problem && online) state.sshProblem = ssh.problem
   state.processes = processAvailability(input, fresh)
   state.health = assessHealth({ online, cpu, memory }, input.health, input.memoryRules)
   const lost = input.kind === 'remote' ? (input.lost ?? null) : null
@@ -250,6 +262,30 @@ export function mergeMachine(input: MergeInput): MachineState {
     state.health = withLost(state.health, lost, online)
   }
   return state
+}
+
+function releaseOf(release: string | null | undefined): { release?: string } {
+  return release ? { release } : {}
+}
+
+/** The GPUs SSH gave, as a machine's own readings would have them; null without any, or once they
+ *  are as old as a reading of a GPU may get. */
+function sshSystem(reading: SshReading | null, now: number): MacSystem | null {
+  if (!reading || reading.devices.length === 0) return null
+  const age = Math.max(0, now - reading.at)
+  if (age > SYSTEM_MAX_AGE.gpuMs) return null
+  const { devices } = reading
+  const carried = age >= 1_000 ? { ageMs: Math.round(age) } : {}
+  const percent = highest(devices, 'percent')
+  const gpuC = highest(devices, 'tempC')
+  return {
+    net: null,
+    disk: null,
+    gpu: percent === null ? null : { percent, ...carried },
+    battery: null,
+    ...(gpuC === null ? {} : { temp: { cpuC: null, gpuC, ...carried } }),
+    devices
+  }
 }
 
 /** Is the machine Windows, where free memory is Orca's usual figure? Its own platform when known;

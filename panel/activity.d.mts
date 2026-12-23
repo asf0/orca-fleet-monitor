@@ -65,6 +65,7 @@ export function procCpu(value: number | null | undefined): string
 export function energyText(value: number | null | undefined): string
 export function rate(bytesPerSec: number | null | undefined): { n: string; unit: string; text: string }
 export function diskSpace(used: number, total: number): string
+export function diskSize(total: number): string
 export function arrangeRows(rows: readonly ProcRow[], sort: SortKey, held?: readonly string[] | null): ProcRow[]
 export function matchRows(rows: readonly ProcRow[], query: string): ProcRow[]
 export function matchesSpoken(count: number, query: string): string

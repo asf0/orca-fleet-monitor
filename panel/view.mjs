@@ -15,7 +15,8 @@ import {
   TAB_IDS,
   TAB_PANEL_ID,
   tilesSection,
-  toActivityModel
+  toActivityModel,
+  diskSize
 } from './activity.mjs'
 import { chartSlot, createCharts } from './chart-view.mjs'
 import { frameOf } from './charts.mjs'
@@ -739,6 +740,90 @@ function memorySection(m, now, suggest = null) {
   )
 }
 
+/** "609 / 2900 MHz", "12 W", or a dash. */
+function ofMost(value, most, unit) {
+  if (value === null) return '–'
+  return most === null ? `${Math.round(value)} ${unit}` : `${Math.round(value)} / ${Math.round(most)} ${unit}`
+}
+
+/** One GPU: its name and utilisation, its memory as a bar, and its temperature, clocks and power. */
+function deviceRow(d, i, several, fahrenheit) {
+  const cell = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v))
+  const memory = d.totalBytes === null ? size(d.usedBytes) : `${size(d.usedBytes)} / ${size(d.totalBytes)}`
+  return h(
+    'li',
+    { class: 'fm-gpu', 'data-key': `gpu:${i}` },
+    h('div', { class: 'fm-gpu-head' }, h('span', { class: 'fm-gpu-name', title: d.name }, several ? `${d.index} · ${d.name}` : d.name), h('span', { class: 'fm-gpu-pct' }, share(d.pct))),
+    d.usedBytes === null || d.totalBytes === null
+      ? null
+      : h('span', { class: 'fm-ws-bar', 'aria-hidden': 'true' }, h('span', { style: { width: `${(d.usedBytes / d.totalBytes) * 100}%` } })),
+    h(
+      'dl',
+      { class: 'fm-gpu-facts' },
+      cell(t(d.shared ? 'view.gpu.shared' : 'view.gpu.memory'), memory),
+      cell(t('view.gpu.temp'), temperature(d.tempC, fahrenheit)),
+      cell(t('view.gpu.power'), ofMost(d.powerW, d.powerLimitW, 'W')),
+      cell(t('view.gpu.clock'), ofMost(d.clockMHz, d.maxClockMHz, 'MHz')),
+      cell(t('view.gpu.memClock'), ofMost(d.memClockMHz, null, 'MHz'))
+    )
+  )
+}
+
+/** The GPUs: the busiest one's utilisation over the last 30 minutes, then each on its own. */
+function gpuSection(m, now, fahrenheit) {
+  const several = m.devices.length > 1
+  return h(
+    'section',
+    { class: 'fm-section', data: { tone: 'ok' }, 'aria-label': 'GPU', 'data-key': 'gpu' },
+    h('div', { class: 'fm-section-head' }, h('h2', {}, 'GPU'), several ? h('span', { class: 'fm-sub' }, t('view.gpu.count', { count: m.devices.length })) : null),
+    m.gpu
+      ? [
+          h('div', { class: 'fm-reading' }, big(m.gpu.pct, true), several ? h('span', { class: 'fm-sub' }, t('view.gpu.busiest')) : null, h('span', { class: 'fm-sub' }, statsText(m.gpu.stats))),
+          chart({ ...m.gpu, rule: null }, 'GPU', chartLabel('GPU', m.gpu.pct, m.gpu.stats), now, 'chart:gpu')
+        ]
+      : null,
+    h('ul', { class: 'fm-gpus' }, m.devices.map((d, i) => deviceRow(d, i, several, fahrenheit)))
+  )
+}
+
+const OS_NAMES = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }
+
+/** What the machine is: its model, operating system, CPU, memory, GPUs and storage, each where it is
+ *  known. A machine Orca alone reads has its cores and memory. */
+function specsFacts(m) {
+  const s = m.specs
+  const facts = []
+  if (s.model) facts.push({ k: t('view.specs.model'), v: s.model })
+  const osName = s.os ?? (Object.hasOwn(OS_NAMES, m.platform ?? '') ? OS_NAMES[m.platform] : null)
+  if (osName) facts.push({ k: t('view.specs.os'), v: osName, note: [s.release, s.arch].filter(Boolean).join(' · ') })
+  if (m.chip) {
+    const cores = s.physicalCores ?? m.cores
+    const note = [
+      cores ? t('view.cores', { count: cores }) : '',
+      s.physicalCores && m.cores && m.cores > s.physicalCores ? t('view.specs.threads', { count: m.cores }) : '',
+      s.maxMHz ? t('view.specs.upTo', { ghz: (s.maxMHz / 1000).toFixed(1) }) : ''
+    ]
+    facts.push({ k: chipLabel(m), v: m.chip, note: note.filter(Boolean).join(' · ') })
+  } else if (m.cores) facts.push({ k: t('view.fact.cores'), v: String(m.cores) })
+  if (m.mem.totalBytes) facts.push({ k: t('bind.memory'), v: size(m.mem.totalBytes) })
+  // GPUs of one kind on one row.
+  const kinds = new Map()
+  for (const d of m.devices) {
+    const key = `${d.name}|${d.totalBytes}`
+    kinds.set(key, { d, count: (kinds.get(key)?.count ?? 0) + 1 })
+  }
+  for (const { d, count } of kinds.values()) {
+    const note = [
+      d.totalBytes === null ? '' : d.shared ? `${size(d.totalBytes)} ${t('view.specs.shared')}` : size(d.totalBytes),
+      d.driver ? t('view.specs.driver', { version: d.driver }) : ''
+    ]
+    facts.push({ k: 'GPU', v: count > 1 ? `${count} × ${d.name}` : d.name, note: note.filter(Boolean).join(' · ') })
+  }
+  const storage = m.disk ? m.disk.volumes.reduce((sum, v) => sum + v.totalBytes, 0) || m.disk.totalBytes : null
+  if (storage) facts.push({ k: t('view.specs.storage'), v: diskSize(storage) })
+  return facts
+}
+
 function workspacesSection(m) {
   return h(
     'section',
@@ -795,7 +880,8 @@ function installBody(m, ui, open) {
     'div',
     props,
     h('p', {}, t('view.install.run')),
-    commandBox(m, ui, hint.command)
+    commandBox(m, ui, hint.command),
+    h('p', { class: 'fm-note' }, t('view.install.headless'))
   )
 }
 
@@ -914,9 +1000,6 @@ function tempFacts(m, fahrenheit) {
 
 function systemFacts(m, fahrenheit) {
   const facts = []
-  if (m.tier === 'basic') {
-    if (m.cores) facts.push({ k: t('view.fact.cores'), v: String(m.cores) })
-  } else if (m.chip) facts.push({ k: chipLabel(m), v: m.chip })
   if (m.load) {
     const full = m.load.five !== null && m.load.fifteen !== null
     facts.push({ k: t('view.fact.load'), v: loads(m.load), note: full ? t('view.fact.loadFull') : t('view.fact.loadOne') })
@@ -1023,6 +1106,10 @@ function detail(m, ui, now, act, list, fahrenheit) {
     if (m.lost) sections.push(lostSection(m, now))
     if (warning) sections.push(warning)
     sections.push(cpuSection(m, now), memorySection(m, now, act?.suggest ?? null))
+    if (m.devices.length > 0) sections.push(gpuSection(m, now, fahrenheit))
+    if (m.sshProblem) sections.push(h('p', { class: 'fm-notice', 'data-key': 'ssh-problem' }, t('view.sshProblem', { error: m.sshProblem })))
+    const specs = specsFacts(m)
+    if (specs.length > 0) sections.push(factsSection('Specs', t('view.specs.title'), specs))
     if (m.workspaces.length > 0) sections.push(workspacesSection(m))
     if (m.install) sections.push(installRow(m, ui))
     const facts = systemFacts(m, fahrenheit)

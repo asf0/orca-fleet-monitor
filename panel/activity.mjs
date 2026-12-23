@@ -278,6 +278,11 @@ export function diskSpace(used, total) {
   return `${Math.round(used / 1e9)} / ${Math.round(total / 1e9)} GB`
 }
 
+/** A disk's size alone, in the same units: "994 GB", "2 TB". */
+export function diskSize(total) {
+  return total >= 1e12 - 5e8 ? `${(total / 1e12).toFixed(2).replace(/\.?0+$/, '')} TB` : `${Math.round(total / 1e9)} GB`
+}
+
 const pctText = (value) => String(Math.round(value))
 
 // --- icons -----------------------------------------------------------------------------------------

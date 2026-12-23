@@ -5,7 +5,7 @@
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { groupsFit } from './core-groups.ts'
-import type { CoreGroup, LocalSample, MacMemory, MacSystem } from './model.ts'
+import type { CoreGroup, LocalSample, MachineSpecs, MacMemory, MacSystem } from './model.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
  *  then, a sample whose own read failed carries the last one, marked with its age, so one failed
@@ -131,6 +131,7 @@ export class LocalSampler {
   private previousAt = 0
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
+  private specs: MachineSpecs | null = null
   /** The last good reading, and whether the next sample is the first to carry it. */
   private mac: { value: MacMemory; at: number; fresh: boolean } | null = null
   private reading: Promise<void> | null = null
@@ -237,6 +238,11 @@ export class LocalSampler {
     this.coreGroups = groups
   }
 
+  /** What this computer is (src/specs.ts), once read. */
+  setSpecs(specs: MachineSpecs | null): void {
+    this.specs = specs
+  }
+
   sample(): LocalSample {
     const src = this.source
     const cpus = this.readCpus()
@@ -261,6 +267,7 @@ export class LocalSampler {
       load: [finite(load[0]), finite(load[1]), finite(load[2])],
       coreGroups: delta && groupsFit(this.coreGroups, delta.perCore.length) ? this.coreGroups : null
     }
+    if (this.specs) sample.specs = this.specs
     const mac = this.mac
     if (mac) {
       const age = Math.max(0, this.mono() - mac.at)

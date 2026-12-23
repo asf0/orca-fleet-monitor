@@ -17,6 +17,8 @@ import { ProcessSampler } from './processes.ts'
 import { startFleetMonitor, type FleetMonitor, type MonitorDeps, type ProcessSource } from './monitor.ts'
 import { LocalSampler, realOs, type SystemReader } from './sampler.ts'
 import { osLocales } from './language.ts'
+import { readSpecs } from './specs.ts'
+import { createSshRunner } from './ssh.ts'
 import { createStar } from './star.ts'
 import { PowerShellHost } from './win-host.ts'
 import { WindowsOwners } from './win-owners.ts'
@@ -96,6 +98,7 @@ export function realDeps(): MonitorDeps {
   own.sampler = sampler
   // Once per worker start; until it answers (and wherever there is no split) cores are one group.
   void readCoreGroups(os.platform(), os.cpus().length).then((groups) => sampler.setCoreGroups(groups))
+  void readSpecs(platform).then((specs) => sampler.setSpecs(specs))
   const ownFile = workerFile()
   return {
     now: steadyClock(),
@@ -114,6 +117,7 @@ export function realDeps(): MonitorDeps {
     processes,
     dispose: () => host?.stop(),
     star: createStar({ pluginFile: ownFile }),
+    ssh: createSshRunner(),
     wall: Date.now,
     osLocales
   }

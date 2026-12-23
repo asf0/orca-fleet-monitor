@@ -252,7 +252,7 @@ describe('Overview | Activity', () => {
     assert.equal(panel.getAttribute('role'), 'tabpanel')
     assert.equal(panel.getAttribute('aria-labelledby'), 'fm-tab-overview')
     assert.equal(tabs[0]!.getAttribute('aria-controls'), panel.getAttribute('id'))
-    assert.deepEqual(panel.childNodes.map((n) => (n as FakeElement).getAttribute('data-key')), ['cpu', 'memory', 'facts:System'])
+    assert.deepEqual(panel.childNodes.map((n) => (n as FakeElement).getAttribute('data-key')), ['cpu', 'memory', 'facts:Specs', 'facts:System'])
     assert.equal($(v.root, '.fm-tiles'), null, 'tiles live on Activity, not Overview')
     assert.equal(v.watches.length, 0, 'no process list is asked for on Overview')
   })
@@ -265,7 +265,7 @@ describe('Overview | Activity', () => {
     assert.deepEqual(panel.childNodes.map((n) => (n as FakeElement).getAttribute('data-key')), ['tiles', 'procs-card'])
     assert.equal($(v.root, '#fm-tab-activity')!.getAttribute('aria-selected'), 'true')
     $(v.root, '[data-tab="overview"]')!.click()
-    assert.deepEqual($(v.root, '.fm-sections')!.childNodes.map((n) => (n as FakeElement).getAttribute('data-key')), ['cpu', 'memory', 'facts:System'])
+    assert.deepEqual($(v.root, '.fm-sections')!.childNodes.map((n) => (n as FakeElement).getAttribute('data-key')), ['cpu', 'memory', 'facts:Specs', 'facts:System'])
   })
 
   test('arrow keys, Home and End move between the tabs and select at once', () => {

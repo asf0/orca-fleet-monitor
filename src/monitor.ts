@@ -15,6 +15,7 @@ import { openOwnPanel, pluginKeyFromPath, SHOW_COMMAND_ID } from './open-panel.t
 import { isPluginKey } from './bounds.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
+import { SshReader, type SshRunner } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
 import { STATUS_BAR_ID, statusBarView, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
@@ -68,6 +69,9 @@ export type MonitorDeps = {
   /** Stars this plugin's repository with the person's `gh` when they press the panel's link
    *  (src/star.ts); absent where that is not offered. */
   star?: StarSource | null
+  /** Runs this computer's `ssh` (src/ssh.ts), for the machines the person linked to an alias;
+   *  absent, none is ever read that way. */
+  ssh?: SshRunner | null
   /** Wall clock, epoch ms (process tables carry wall times); Date.now when not given. */
   wall?: () => number
   /** The operating system's locales, most preferred first, for when no panel has said Orca's
@@ -267,6 +271,20 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
     poller?.onLocalProcesses()
   }
   let bridge: PanelBridge | null = null
+  const ssh = deps.ssh ? new SshReader({ runner: deps.ssh, now: deps.now, onChange: (id) => poller?.onSshChange(id) }) : null
+  const configureSsh = (): void => {
+    ssh?.configure(settings.ssh.hosts)
+    for (const entry of settings.ssh.invalid) logOnce(`ssh ${entry}`, `cannot use "${oneLine(entry)}" in "SSH for headless machines": write machine = ssh-alias`)
+  }
+  configureSsh()
+  /** Only while a panel is open, and only a machine that answers Orca but sends no readings. */
+  const tickSsh = (): void => {
+    if (!ssh || !poller) return
+    const targets = poller.entries().flatMap(({ state }) => (state.kind === 'remote' ? [{ id: state.id, name: state.name, wanted: state.online && state.tier === 'basic' }] : []))
+    ssh.tick(targets, poller.mode() === 'fast')
+    // Not before the paired machines are known.
+    if (targets.length > 0) for (const key of ssh.unmatched(targets)) logOnce(`ssh ${key}`, `"${oneLine(key)}" in "SSH for headless machines" is not the name of one paired machine; a name two machines share needs the id instead`)
+  }
   const activePoller = new FleetPoller(
     {
       run: runner.run,
@@ -289,6 +307,7 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
         const notice = alerts.stopped(event)
         if (notice) void showAlert(notice)
       },
+      ssh: (id) => (ssh ? { reading: ssh.readingOf(id), problem: ssh.problemOf(id) } : null),
       log: (message) => logOnce(message.split(':')[0] ?? message, message)
     },
     settings
@@ -374,6 +393,7 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
       if (cli.error) logOnce('cli', cli.error)
     }
     settings = next
+    configureSsh()
     if (language.apply(next.language)) languageChanged()
     activePoller.updateSettings(next)
     syncPublishing()
@@ -447,7 +467,10 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
   const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
   const processTimer = deps.setInterval(() => void publishProcesses(), PROCESS_INTERVAL_MS)
   syncPublishing()
-  const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
+  const tickTimer = deps.setInterval(() => {
+    activePoller.tick()
+    tickSsh()
+  }, TICK_MS)
   activePoller.tick()
   scheduleStatus()
 
@@ -472,6 +495,7 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
       activeBridge.dispose()
       activePoller.stop()
       runner.stop()
+      ssh?.stop()
       for (const d of disposables) d.dispose()
     }
   }

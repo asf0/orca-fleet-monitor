@@ -223,6 +223,10 @@ export type MachineModel = {
   disk: DiskModel | null
   gpu: GpuModel | null
   battery: BatteryModel | null
+  /** Each GPU on its own; empty where no tool there lists them. */
+  devices: DeviceModel[]
+  specs: SpecsModel
+  sshProblem: string | null
   /** CPU and GPU temperature (1.5): null unless the machine is online and reports one. */
   temp: TempModel | null
   processes: ProcessSummary
@@ -251,6 +255,24 @@ export type DiskModel = {
 /** One local volume: its name as the machine shows it ("Macintosh HD", "/home", "Data (D:)"). */
 export type VolumeModel = { name: string; totalBytes: number; usedBytes: number; usedPct: number; main: boolean }
 export const MAX_VOLUMES: number
+/** One GPU. `shared`: its memory is the computer's own. A figure it does not report is null. */
+export type DeviceModel = {
+  index: number
+  name: string
+  pct: number | null
+  tempC: number | null
+  usedBytes: number | null
+  totalBytes: number | null
+  shared: boolean
+  clockMHz: number | null
+  maxClockMHz: number | null
+  memClockMHz: number | null
+  powerW: number | null
+  powerLimitW: number | null
+  driver: string | null
+}
+/** What the machine is; each null where not known. */
+export type SpecsModel = { os: string | null; model: string | null; release: string | null; arch: string | null; physicalCores: number | null; maxMHz: number | null }
 export type GpuModel = { pct: number; ageSec: number | null } & Series
 /** Whole °C. `cpuZone`: the CPU figure is an ACPI thermal zone (Windows). `gpuOff`: the GPU has
  *  sensors but is at rest with them off, so it has no figure. */

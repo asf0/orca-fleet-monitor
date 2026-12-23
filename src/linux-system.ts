@@ -11,9 +11,11 @@
 //             devices listed in /sys/block, less those that only pass traffic on to another:
 //             loop, device mapper, md and the like, so traffic through LVM, LUKS or RAID is
 //             counted once)
-//   GPU       about every 30 s, the busiest of /sys/class/drm/card<N>/device/gpu_busy_percent
-//             (AMD's driver) and, only where NVIDIA's driver is loaded,
-//             `nvidia-smi --query-gpu=utilization.gpu`. Intel's driver gives no figure without
+//   GPU       about every 30 s, each GPU's utilisation, memory, temperature, clocks and power:
+//             `nvidia-smi`, only where NVIDIA's driver is loaded, and `amd-smi`
+//             (src/amd-smi.ts), only where AMD's is; where there is no `amd-smi`, just the
+//             utilisation, from the AMD driver's /sys/class/drm/card<N>/device/gpu_busy_percent.
+//             The GPU figure is the busiest of them. Intel's driver gives no figure without
 //             privileges, so there is none for it. A GPU the kernel has put to sleep (a laptop's
 //             second one) is not asked: asking would wake it.
 //   battery   /sys/class/power_supply about once a minute: power source, charge, state, and
@@ -30,12 +32,14 @@
 //
 // Cost: file reads only. Each is a small text the kernel writes on the spot (nothing waits for a
 // disk), read to its end and refused past 1 MiB. A reading is one read of /proc/net/dev; the
-// other parts are a handful of reads each on their cadence. The one child process is
-// `nvidia-smi`, with a 2 s timeout, and only on a computer that has NVIDIA's driver. In a Linux
+// other parts are a handful of reads each on their cadence. The child processes are
+// `nvidia-smi` and `amd-smi`, each with a timeout, and only on a computer that has the driver. In a Linux
 // virtual machine on an Apple M1 Max (kernel 7.0, Node 24) a reading took about 1 ms of CPU, and
 // about 4 ms when every part was due; no GPU or battery was there to be read.
 import { open, readdir, type FileHandle } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
+import { AmdSmi } from './amd-smi.ts'
+import { highest, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, NvidiaQuery, parseNvidiaDevices } from './gpu-devices.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import {
   diskSpaceOf,
@@ -58,7 +62,9 @@ import {
   VOLUME_DEADLINE_MS,
   VOLUME_READS_MAX
 } from './mac-system.ts'
-import type { BatteryReading, MacSystem, NetReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, GpuDevice, MacSystem, NetReading, TempReading, VolumeReading } from './model.ts'
+
+export { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES }
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'
@@ -73,6 +79,8 @@ export const SYS_PCI_DEVICES_PATH = '/sys/bus/pci/devices'
 export const SYS_POWER_SUPPLY_PATH = '/sys/class/power_supply'
 export const SYS_HWMON_PATH = '/sys/class/hwmon'
 export const SYS_THERMAL_PATH = '/sys/class/thermal'
+/** The devices AMD's driver runs, by PCI address. */
+export const AMDGPU_DRIVER_PATH = '/sys/bus/pci/drivers/amdgpu'
 export const NVIDIA_VERSION_PATH = '/proc/driver/nvidia/version'
 export const NVIDIA_GPUS_PATH = '/proc/driver/nvidia/gpus'
 export const NVIDIA_SMI_PATH = '/usr/bin/nvidia-smi'
@@ -81,7 +89,6 @@ export const ZFS_PATHS = ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'] a
 const ZFS_MAX_BYTES = 16 * 1024
 /** A ZFS pool's name: a letter, then letters, digits, spaces and _ - . : (never an option to zfs). */
 const ZFS_POOL = /^[A-Za-z][A-Za-z0-9_.: -]{0,254}$/
-export const NVIDIA_SMI_ARGS = ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'] as const
 /** The main volume: `/`, except where `/` is a small read-only image (Fedora Atomic and CoreOS
  *  mount a composefs of a few MB there, always full) and the real disk is under `/sysroot` and
  *  `/var`. The first of these with at least SPACE_MIN_BYTES is taken, else the first readable. */
@@ -92,8 +99,6 @@ export const SPACE_MIN_BYTES = 2 ** 30
 export const REFRESH_DEADLINE_MS = 5_000
 /** `nvidia-smi` wakes the driver first on a server without persistence mode, which takes seconds. */
 const TIMEOUT_MS = 5_000
-/** `nvidia-smi` prints one short line for each GPU. */
-export const NVIDIA_SMI_MAX_BYTES = 4 * 1024
 /** This reader's own bounded runner, apart from the memory reads' (src/mac-memory.ts). */
 export const linuxSystemRunBounded: ExecFile = createRunBounded()
 /** The most a file read here may hold. The kernel's own are a few KB; /etc/passwd
@@ -306,17 +311,16 @@ export function parseGpuBusyPercent(text: unknown): number | null {
   return value <= 100 ? value : null
 }
 
-/** Column `column` (0 the utilisation, 1 the temperature) of each line of `nvidia-smi
- *  --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits`, one line a GPU:
- *  `<percent>, <°C>`. Each column is read on its own: a GPU that does not report one prints
- *  `[N/A]` or `[Not Supported]` there, which leaves the other as it is. An older query had the
- *  percent alone. */
+/** Column `column` (0 the utilisation, 1 the temperature) of each line of `nvidia-smi`'s answer to
+ *  NVIDIA_SMI_ARGS or NVIDIA_SMI_BASIC_ARGS, one line a GPU: `<percent>, <°C>`, then the rest, an
+ *  index and a name at least. Each column is read on its own: a GPU that does not report one prints `[N/A]` or
+ *  `[Not Supported]` there, which leaves the other as it is. */
 function nvidiaSmiColumn(text: unknown, column: 0 | 1): number[] {
   if (typeof text !== 'string' || text.length > NVIDIA_SMI_MAX_BYTES) return []
   const out: number[] = []
   for (const line of text.split('\n').slice(0, MAX_GPUS)) {
     const cells = line.split(',')
-    if (cells.length > 2) continue
+    if (cells.length === 3) continue
     const cell = cells[column]?.trim()
     if (cell && /^\d{1,3}$/.test(cell)) out.push(Number(cell))
   }
@@ -689,6 +693,10 @@ export class LinuxSystemReader {
   private diskIo: Held<{ read: number; write: number }> | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
   private gpu: Held<number> | null = null
+  private nvidiaDevices: Held<GpuDevice[]> | null = null
+  private amdDevices: Held<GpuDevice[]> | null = null
+  private readonly nvidia = new NvidiaQuery()
+  private readonly amd: AmdSmi
   private gpuTriedAt = Number.NEGATIVE_INFINITY
   /** The hwmon chips' and thermal zones' figures, from the temperature part. */
   private sensorTemp: Held<TempReading> | null = null
@@ -721,6 +729,7 @@ export class LinuxSystemReader {
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
+    this.amd = new AmdSmi({ exec: this.exec, mono: this.mono, home: process.env.HOME ?? null })
   }
 
   /** Reads what is due. A refresh still running is joined, not started again, until
@@ -755,7 +764,7 @@ export class LinuxSystemReader {
   /** What is known now: each part with its age, or null where there is nothing young enough. */
   snapshot(): MacSystem | null {
     if (this.platform !== 'linux') return null
-    return systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, battery: this.battery, temp: heldTemp(this.sensorTemp, this.nvidiaTemp, this.mono()) }, this.mono())
+    return systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, devices: [this.nvidiaDevices, this.amdDevices], battery: this.battery, temp: heldTemp(this.sensorTemp, this.nvidiaTemp, this.mono()) }, this.mono())
   }
 
   private async readDue(): Promise<void> {
@@ -894,11 +903,18 @@ export class LinuxSystemReader {
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
     // One after the other, as every read of a driver's file here is: see `readSupply`.
-    const drm = await this.readDrmBusy()
+    const amd = await this.readAmd()
+    // AMD's own tool first; the driver's one figure where there is no tool, or it gives none.
+    const amdPercent = highest(amd ?? [], 'percent') ?? (await this.readDrmBusy())
     const smi = await this.readNvidia()
-    const nvidia = parseNvidiaSmi(smi)
-    const percent = drm === null ? nvidia : nvidia === null ? drm : Math.max(drm, nvidia)
+    // With an AMD figure to go by, NVIDIA's GPUs still listed from the last run count as well.
+    const held = this.nvidiaDevices && amdPercent !== null && now - this.nvidiaDevices.at <= SYSTEM_MAX_AGE.gpuMs ? highest(this.nvidiaDevices.value, 'percent') : null
+    const nvidia = parseNvidiaSmi(smi) ?? held
+    const percent = amdPercent === null ? nvidia : nvidia === null ? amdPercent : Math.max(amdPercent, nvidia)
     if (percent !== null) this.gpu = { value: percent, at: this.mono() }
+    if (amd && amd.length > 0) this.amdDevices = { value: amd, at: this.mono() }
+    const listed = parseNvidiaDevices(smi)
+    if (listed.length > 0) this.nvidiaDevices = { value: listed, at: this.mono() }
     this.nvidiaTemp = { value: parseNvidiaSmiTemp(smi), at: this.mono() }
   }
 
@@ -955,6 +971,17 @@ export class LinuxSystemReader {
     return best
   }
 
+  /** AMD's own tool, only where its driver runs a GPU, and not while any of them is asleep:
+   *  `amd-smi` asks every one, and would wake those. */
+  private async readAmd(): Promise<GpuDevice[] | null> {
+    const addresses = ((await this.dir(AMDGPU_DRIVER_PATH)) ?? []).filter(isPciAddress).slice(0, MAX_GPUS)
+    if (addresses.length === 0) return null
+    for (const address of addresses) {
+      if (isRuntimeSuspended(await this.file(`${SYS_PCI_DEVICES_PATH}/${address}/power/runtime_status`))) return null
+    }
+    return this.amd.read()
+  }
+
   /** NVIDIA's own tool, only where its driver is loaded (the driver makes this /proc file), and
    *  not while any NVIDIA GPU is asleep: `nvidia-smi` asks every one, and wakes those. */
   private async readNvidia(): Promise<string | null> {
@@ -965,7 +992,12 @@ export class LinuxSystemReader {
         if (isRuntimeSuspended(await this.file(`${SYS_PCI_DEVICES_PATH}/${address}/power/runtime_status`))) return null
       }
     }
-    return this.run(NVIDIA_SMI_PATH, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
+    try {
+      const out = await this.nvidia.run(this.exec, NVIDIA_SMI_PATH, { timeout: TIMEOUT_MS, maxBuffer: NVIDIA_SMI_MAX_BYTES })
+      return out.error ? null : out.stdout
+    } catch {
+      return null
+    }
   }
 
   private async readBattery(now: number): Promise<void> {

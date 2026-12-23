@@ -216,6 +216,15 @@
         "placeholder": "Auto-detect"
       },
       {
+        "key": "sshHosts",
+        "title": "SSH for headless machines",
+        "description": "GPU readings and specs for paired machines that run Orca's headless server, which cannot run Fleet Monitor. Write machine = ssh-alias, with commas between: gpu-box = gpu-box, lab = ubuntu@192.168.1.20. While a panel is open, this computer reads each with your own ssh and keys, about every 15 seconds. Connect to each once from a terminal first, so its host key is known. Empty: SSH is never used.",
+        "type": "string",
+        "default": "",
+        "maxLength": 1024,
+        "placeholder": "machine = ssh-alias, …"
+      },
+      {
         "key": "beacon",
         "title": "Publish this machine's readings",
         "description": "Write a short reading to this plugin's log every 5 seconds, so a paired desktop can show per-core CPU for this machine. It also publishes the names of that machine's top processes, with their owners on a Mac or Linux, about every 30 seconds.",

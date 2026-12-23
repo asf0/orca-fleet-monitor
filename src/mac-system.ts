@@ -28,7 +28,8 @@ import { cpus } from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
-import type { BatteryReading, DiskReading, GpuReading, MacSystem, NetReading, TempReading, VolumeReading } from './model.ts'
+import { COUNT_LIMITS } from './bounds.ts'
+import type { BatteryReading, DiskReading, GpuDevice, GpuReading, MacSystem, NetReading, TempReading, VolumeReading } from './model.ts'
 
 export const NETSTAT_PATH = '/usr/sbin/netstat'
 export const ROUTE_PATH = '/sbin/route'
@@ -614,6 +615,9 @@ export type HeldSystem = {
   /** Every local volume, where the platform's reader lists them. */
   volumes?: Held<VolumeReading[]> | null
   gpu: Held<number> | null
+  /** Each GPU on its own, as each maker's tool last listed them: held apart, so one that fails
+   *  once takes nothing from the other. */
+  devices?: readonly (Held<GpuDevice[]> | null)[]
   battery: Held<BatteryReading> | null
   /** CPU and GPU temperature, where the platform's reader reads them. */
   temp?: Held<TempReading> | null
@@ -654,7 +658,15 @@ export function systemSnapshot(held: HeldSystem, now: number): MacSystem {
   const battery = held.battery && batteryAge !== null ? withAge(held.battery.value, batteryAge, 'ageMs') : null
   const tempAge = age(held.temp ?? null, SYSTEM_MAX_AGE.tempMs)
   const temp = held.temp && tempAge !== null ? withAge(held.temp.value, tempAge, 'ageMs') : null
-  return temp ? { net, disk, gpu, battery, temp } : { net, disk, gpu, battery }
+  const devices = (held.devices ?? []).flatMap((part) => (part && age(part, SYSTEM_MAX_AGE.gpuMs) !== null ? part.value : [])).slice(0, COUNT_LIMITS.gpus)
+  return {
+    net,
+    disk,
+    gpu,
+    battery,
+    ...(temp ? { temp } : {}),
+    ...(devices.length > 0 ? { devices } : {})
+  }
 }
 
 /**

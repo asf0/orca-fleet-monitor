@@ -1,6 +1,7 @@
 // The person's settings (contributes.settings), read defensively: Orca checks types against the
 // manifest, but values can still be out of range or in the wrong order.
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
+import { parseSshHosts } from './ssh.ts'
 
 export type FleetSettings = {
   fastIntervalMs: number
@@ -23,6 +24,9 @@ export type FleetSettings = {
   /** The language Fleet Monitor speaks: 'auto' follows Orca's, else a language's id
    *  (panel/locales). */
   language: string
+  /** Machines to read over SSH: aliases by machine name (lower case) or id; and the entries of the
+   *  setting that could not be used. */
+  ssh: { hosts: ReadonlyMap<string, string>; invalid: readonly string[] }
 }
 
 export const DEFAULT_SETTINGS: FleetSettings = {
@@ -36,7 +40,8 @@ export const DEFAULT_SETTINGS: FleetSettings = {
   memoryAlerts: true,
   fahrenheit: false,
   starLink: true,
-  language: 'auto'
+  language: 'auto',
+  ssh: { hosts: new Map(), invalid: [] }
 }
 
 const LIMITS = {
@@ -79,6 +84,7 @@ export function readSettings(raw: Record<string, unknown> | null | undefined): F
     memoryAlerts: r.memoryAlerts !== false,
     fahrenheit: r.fahrenheit === true,
     starLink: r.starLink !== false,
-    language: typeof r.language === 'string' && r.language.trim() ? r.language.trim() : 'auto'
+    language: typeof r.language === 'string' && r.language.trim() ? r.language.trim() : 'auto',
+    ssh: parseSshHosts(r.sshHosts)
   }
 }

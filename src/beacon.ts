@@ -3,13 +3,15 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added after the first release (`cg`; `mm` in 1.1; `nw`, `dk`,
-// `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4) is optional, so an older Fleet Monitor on
+// `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `gd` and `sp` after 1.6) is optional, so an older Fleet Monitor on
 // either side keeps working.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
+import { gpuDevice } from './gpu-devices.ts'
 import { isInterfaceName, MAX_VOLUMES, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
-import type { BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, NetReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
+import type { BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuDevice, GpuReading, LocalSample, MachineSpecs, MacMemory, MacSystem, NetReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
+import { machineSpecs } from './specs.ts'
 
 export const BEACON_PREFIX = 'FLEETMON1 '
 export const BEACON_VERSION = 1
@@ -47,6 +49,10 @@ type Wire = {
   nw?: WireNet
   dk?: WireDisk
   gp?: WireGpu
+  /** Each GPU on its own (after 1.6), a row as DEVICE_KEYS orders it. */
+  gd?: (string | number | null)[][]
+  /** What the machine is (after 1.6). See WireSpecs. */
+  sp?: WireSpecs
   bt?: WireBattery
   /** CPU and GPU temperature (1.5). See WireTemp. */
   tp?: WireTemp
@@ -71,6 +77,10 @@ type WireNet = { i: string; r?: number; t?: number; a?: number }
 type WireDisk = { s?: number; u?: number; sa?: number; r?: number; w?: number; ia?: number; v?: [string, number, number, 0 | 1][] }
 /** `gp`: GPU utilisation % (`u`) and its age (`a`, ms). */
 type WireGpu = { u: number; a?: number }
+/** The columns of a `gd` row. Only ever added to at the end. */
+const DEVICE_KEYS = ['index', 'name', 'percent', 'tempC', 'usedMiB', 'totalMiB', 'clockMHz', 'maxClockMHz', 'memClockMHz', 'powerW', 'powerLimitW', 'shared', 'driver'] as const satisfies readonly (keyof GpuDevice)[]
+/** `sp`: operating system (`o`), model (`m`), physical cores (`c`), highest CPU clock in MHz (`x`). */
+type WireSpecs = { o?: string; m?: string; c?: number; x?: number }
 /** `tp`: CPU (`c`) and GPU (`g`) temperature in whole °C; `z` 1 when the CPU figure is an ACPI
  *  thermal zone, `o` 1 when the GPU is at rest with its sensors off; age in ms (`a`). */
 type WireTemp = { c?: number; g?: number; z?: 1; o?: 1; a?: number }
@@ -118,9 +128,22 @@ function decodeVolumes(raw: unknown): VolumeReading[] | null {
   return out.length > 0 ? out : null
 }
 
-function encodeSystem(system: MacSystem | null | undefined): Pick<Wire, 'nw' | 'dk' | 'gp' | 'bt' | 'tp' | 'wm'> {
+function encodeSpecs(specs: MachineSpecs | null | undefined): Pick<Wire, 'sp'> {
+  if (!specs) return {}
+  return { sp: { ...(specs.os ? { o: specs.os } : {}), ...(specs.model ? { m: specs.model } : {}), ...opt('c', specs.physicalCores), ...opt('x', specs.maxMHz) } }
+}
+
+/** `gd` back to GPUs: every figure bounded; a row out of shape is left out. */
+function decodeDevices(raw: unknown): GpuDevice[] {
+  return firstEntries(raw, COUNT_LIMITS.gpus).flatMap((row) => {
+    if (!Array.isArray(row)) return []
+    return gpuDevice(Object.fromEntries(DEVICE_KEYS.map((key, i) => [key, row[i]]))) ?? []
+  })
+}
+
+function encodeSystem(system: MacSystem | null | undefined): Pick<Wire, 'nw' | 'dk' | 'gp' | 'gd' | 'bt' | 'tp' | 'wm'> {
   if (!system) return {}
-  const out: Pick<Wire, 'nw' | 'dk' | 'gp' | 'bt' | 'tp' | 'wm'> = {}
+  const out: Pick<Wire, 'nw' | 'dk' | 'gp' | 'gd' | 'bt' | 'tp' | 'wm'> = {}
   const { net, disk, gpu, battery, temp, winMemory } = system
   if (net && isInterfaceName(net.iface)) out.nw = { i: net.iface, ...opt('r', net.rxBytesPerSec), ...opt('t', net.txBytesPerSec), ...opt('a', net.ageMs) }
   if (disk) {
@@ -136,6 +159,9 @@ function encodeSystem(system: MacSystem | null | undefined): Pick<Wire, 'nw' | '
     if (Object.keys(dk).length > 0) out.dk = dk
   }
   if (gpu && Number.isFinite(gpu.percent)) out.gp = { u: Math.round(gpu.percent), ...opt('a', gpu.ageMs) }
+  if (system.devices && system.devices.length > 0) {
+    out.gd = system.devices.slice(0, COUNT_LIMITS.gpus).map((device) => DEVICE_KEYS.map((key) => (key === 'shared' ? Number(device.shared) : device[key])))
+  }
   if (temp && (temp.cpuC !== null || temp.gpuC !== null || temp.gpuOff)) {
     out.tp = {
       ...opt('c', temp.cpuC),
@@ -278,8 +304,9 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
       ...(age === undefined ? {} : { ageMs: age })
     }
   }
-  if (!(net || disk || gpu || battery || temp || winMemory)) return null
-  return { net, disk, gpu, battery, ...(temp ? { temp } : {}), ...(winMemory ? { winMemory } : {}) }
+  const devices = decodeDevices(w.gd)
+  if (!(net || disk || gpu || battery || temp || winMemory || devices.length > 0)) return null
+  return { net, disk, gpu, battery, ...(devices.length > 0 ? { devices } : {}), ...(temp ? { temp } : {}), ...(winMemory ? { winMemory } : {}) }
 }
 
 /** `mm`: bytes, except `ps` (page size), the page rates and `pl`. Only `t` and `u` are always
@@ -470,18 +497,21 @@ export function encodeBeacon(
     l: [round2(sample.load[0]), round2(sample.load[1]), round2(sample.load[2])],
     ...(sample.macMemory ? { mm: encodeMac(sample.macMemory) } : {}),
     ...encodeSystem(sample.system),
+    ...encodeSpecs(sample.specs),
     ...(meta.processes === 'unavailable' ? { pl: 2 as const } : meta.processes ? { pl: 1 as const } : {}),
     // A writer that says nothing is older than 1.4; one that could not read its version says so
     // with an empty string, so it is not taken for an older one.
     ...('version' in meta ? { fv: isPluginVersion(meta.version) ? meta.version : '' } : {})
   }
-  // Degrade in steps: per-core values (and the groups over them) first, then the network, disk,
+  // Degrade in steps: each GPU on its own first (the busiest one's figure stays), then per-core
+  // values (and the groups over them), then what the machine is, the network, disk,
   // GPU, battery, temperature and Windows memory figures, then long free-text fields. The Mac
   // memory figures (about 200 characters) stay in every step: they are what health and alerts are
   // judged on.
-  const bare = { ...wire, pc: undefined, cg: undefined }
-  const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, bt: undefined, tp: undefined, wm: undefined }
-  const attempts: Wire[] = [wire, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
+  const summed = { ...wire, gd: undefined }
+  const bare = { ...summed, pc: undefined, cg: undefined }
+  const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, bt: undefined, tp: undefined, wm: undefined, sp: undefined }
+  const attempts: Wire[] = [wire, summed, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
   for (const attempt of attempts) {
     const line = BEACON_PREFIX + JSON.stringify(attempt)
     if (line.length <= maxChars) {
@@ -549,6 +579,8 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
       : null
   const total = clamp(memTotal, MAX_MEMORY_BYTES)
   const system = decodeSystem(w)
+  const sp = record(w.sp)
+  const specs = sp ? machineSpecs({ os: sp.o, model: sp.m, physicalCores: sp.c, maxMHz: sp.x }) : null
   return {
     run,
     seq,
@@ -570,6 +602,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     macMemory: decodeMac(w.mm),
     // Only where a 1.2 beacon has them, so an older one decodes exactly as it always did.
     ...(system ? { system } : {}),
+    ...(specs ? { specs } : {}),
     ...(w.pl === 1 ? { publishesProcesses: true } : w.pl === 2 ? { cannotListProcesses: true } : {}),
     // Any fv at all comes from a writer of 1.4 or later: one that is not a version is not known.
     ...(isPluginVersion(w.fv) ? { version: w.fv } : w.fv !== undefined ? { versionUnknown: true as const } : {}),

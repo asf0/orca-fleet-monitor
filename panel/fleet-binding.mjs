@@ -1007,6 +1007,7 @@ function systemOf(m, history, now) {
           ...seriesOf(history, 'bat', now)
         }
       : null,
+    devices: devicesOf(s?.devices),
     temp: cpuC !== null || gpuC !== null || gpuOff ? { cpuC, gpuC, cpuZone: cpuC !== null && temp.cpuZone === true, gpuOff, ageSec: ageSecOf(temp.ageMs) } : null
   }
 }
@@ -1016,6 +1017,47 @@ const TEMP_MIN_C = 1
 const TEMP_MAX_C = 125
 /** A temperature in °C the panel shows: a whole number from TEMP_MIN_C to TEMP_MAX_C, else null. */
 const tempOf = (value) => (finite(value) && value >= TEMP_MIN_C && value <= TEMP_MAX_C ? Math.round(value) : null)
+
+/** The most GPUs shown for a machine (src/bounds.ts). */
+const MAX_DEVICES = 16
+
+/** A machine's GPUs one by one, as the panel shows them: a name on one line and figures that make
+ *  sense, else null. Empty where no tool there lists them. */
+function devicesOf(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (const d of raw.slice(0, MAX_DEVICES)) {
+    if (!d || typeof d !== 'object' || !Number.isInteger(d.index) || d.index < 0) continue
+    const name = typeof d.name === 'string' ? cleanName(d.name).slice(0, 64) : ''
+    if (!name) continue
+    const total = nonNegative(d.totalMiB) || null
+    const used = total === null ? null : nonNegative(d.usedMiB)
+    out.push({
+      index: d.index,
+      name,
+      pct: finite(d.percent) ? Math.min(100, Math.max(0, d.percent)) : null,
+      tempC: tempOf(d.tempC),
+      usedBytes: used === null ? null : Math.min(used, total) * 2 ** 20,
+      totalBytes: total === null ? null : total * 2 ** 20,
+      shared: d.shared === true,
+      clockMHz: nonNegative(d.clockMHz),
+      maxClockMHz: nonNegative(d.maxClockMHz) || null,
+      memClockMHz: nonNegative(d.memClockMHz),
+      powerW: nonNegative(d.powerW),
+      powerLimitW: nonNegative(d.powerLimitW) || null,
+      driver: typeof d.driver === 'string' ? cleanName(d.driver).slice(0, 40) || null : null
+    })
+  }
+  return out
+}
+
+/** What a machine is (src/specs.ts), as text and whole numbers; each null where not known. */
+function specsOf(m) {
+  const s = m.specs && typeof m.specs === 'object' ? m.specs : {}
+  const text = (value) => (typeof value === 'string' ? cleanName(value).slice(0, 64) || null : null)
+  const count = (value) => (Number.isInteger(value) && value > 0 ? value : null)
+  return { os: text(s.os), model: text(s.model), release: text(m.host?.release), arch: text(m.host?.arch), physicalCores: count(s.physicalCores), maxMHz: count(s.maxMHz) }
+}
 
 /** The most volumes shown for a machine, and the longest name kept for one (src/mac-system.ts). */
 export const MAX_VOLUMES = 8
@@ -1184,6 +1226,9 @@ function toMachine(m, thresholds, now, context) {
     orcaVersion: versionOf(m.orcaVersion) ? { version: m.orcaVersion, outdated: false, newest: null, newestOn: null } : null,
     lastKnown: { cpuPct: newestCpu?.value ?? cpuPct, memPct: newestMem?.value ?? (memReliable ? memPct : null) },
     ...systemOf(m, history, now),
+    specs: specsOf(m),
+    /** Why SSH gave nothing, or not all, for a machine linked to an alias. */
+    sshProblem: online && typeof m.sshProblem === 'string' && m.sshProblem ? plainText(m.sshProblem).slice(0, 300) : null,
     processes: processSummaryOf(m, m.memory && finite(m.memory.total) ? m.memory.total : null, now)
   }
 }
