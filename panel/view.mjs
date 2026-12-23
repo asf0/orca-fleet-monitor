@@ -880,8 +880,7 @@ function installBody(m, ui, open) {
     'div',
     props,
     h('p', {}, t('view.install.run')),
-    commandBox(m, ui, hint.command),
-    h('p', { class: 'fm-note' }, t('view.install.headless'))
+    commandBox(m, ui, hint.command)
   )
 }
 
@@ -1107,6 +1106,7 @@ function detail(m, ui, now, act, list, fahrenheit) {
     if (warning) sections.push(warning)
     sections.push(cpuSection(m, now), memorySection(m, now, act?.suggest ?? null))
     if (m.devices.length > 0) sections.push(gpuSection(m, now, fahrenheit))
+    if (m.sshExample) sections.push(h('div', { class: 'fm-notice', 'data-key': 'ssh-advised' }, h('p', {}, t('view.install.headless')), h('p', {}, h('code', {}, m.sshExample))))
     if (m.sshProblem) sections.push(h('p', { class: 'fm-notice', 'data-key': 'ssh-problem' }, t('view.sshProblem', { error: m.sshProblem })))
     const specs = specsFacts(m)
     if (specs.length > 0) sections.push(factsSection('Specs', t('view.specs.title'), specs))

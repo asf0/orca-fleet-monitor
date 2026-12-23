@@ -227,6 +227,7 @@ export type MachineModel = {
   devices: DeviceModel[]
   specs: SpecsModel
   sshProblem: string | null
+  sshExample: string | null
   /** CPU and GPU temperature (1.5): null unless the machine is online and reports one. */
   temp: TempModel | null
   processes: ProcessSummary

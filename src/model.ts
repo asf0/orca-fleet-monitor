@@ -500,6 +500,8 @@ export type MachineState = {
   specs?: MachineSpecs
   /** Set for a paired machine that is to be read over SSH and could not be, or only in part: why. */
   sshProblem?: string
+  /** Its Orca runs no plugins and it is not linked to an SSH alias, which would show its GPUs. */
+  sshAdvised?: true
   cpu: {
     /** Whole-machine busy percent: measured (`sampler`, `beacon`) or estimated from load (`load`).
      *  An estimate is never used to judge health. With `load` and null, the machine reports no

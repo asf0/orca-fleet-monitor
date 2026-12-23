@@ -40,6 +40,7 @@ import { t } from '../panel/i18n.mjs'
 import type { BeaconRecord, DiagnosticsSample, FleetMode, LocalSample, LostReading, MacMemory, MachineState, SshReading, TopProcess } from './model.ts'
 import {
   findPluginKeys,
+  hasNoPlugins,
   parseDiagnostics,
   parseEnvelope,
   parseEnvironments,
@@ -144,7 +145,7 @@ export type PollerDeps = {
    *  and the process using the most memory, last known, with when its figure was read. */
   localProcesses?: () => { takenAt: number | null; lastLargest: { largest: TopProcess; at: number } | null } | null
   /** What SSH last gave for a paired machine, and what went wrong (src/ssh.ts). */
-  ssh?: (id: string) => { reading: SshReading | null; problem: string | null } | null
+  ssh?: (id: string) => { reading: SshReading | null; problem: string | null; linked: boolean } | null
   log?: (message: string) => void
 }
 
@@ -188,6 +189,8 @@ type Slot = {
   /** Remote clock minus local clock, from diagnostics `collectedAt`. */
   offsetMs: number | null
   plugin: RemotePluginInfo | null
+  /** Its Orca said it runs no plugins (hasNoPlugins). */
+  noPlugins: boolean
   /** When the plugin list was last read; null before the first read. */
   keysReadAt: number | null
   /** Plugin list reads in a row that failed, for their back-off. */
@@ -759,6 +762,12 @@ export class FleetPoller {
     if (this.stopped || !this.slots.has(slot.id)) return
     const now = this.deps.now()
     slot.keysReadAt = now
+    const noPlugins = hasNoPlugins(envelope)
+    if (noPlugins !== slot.noPlugins && (noPlugins || envelope.ok)) {
+      slot.noPlugins = noPlugins
+      this.remerge(slot, false)
+      this.changed()
+    }
     const info = findPluginKeys(envelope, this.deps.pluginId)
     if (!info) {
       // An older Orca, plugins turned off there, or a failing call: ask less and less often.
@@ -1145,6 +1154,7 @@ export class FleetPoller {
       diagAt: null,
       offsetMs: null,
       plugin: null,
+      noPlugins: false,
       keysReadAt: null,
       keyFailures: 0,
       keyIndex: 0,
@@ -1233,7 +1243,8 @@ export class FleetPoller {
       processLine: slot.kind === 'local' ? this.localProcessList() : slot.processes ? { takenAt: slot.processes.takenAt } : null,
       lastLargest: slot.kind === 'local' ? (this.localProcessesNow()?.lastLargest ?? null) : slot.lastLargest,
       orcaVersion: slot.orcaVersion,
-      ssh: slot.kind === 'remote' ? (this.deps.ssh?.(slot.id) ?? null) : null
+      ssh: slot.kind === 'remote' ? (this.deps.ssh?.(slot.id) ?? null) : null,
+      noPlugins: slot.noPlugins
     })
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)

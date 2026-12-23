@@ -14,7 +14,7 @@ import { startFleetMonitor, type FleetMonitor } from '../src/monitor.ts'
 import { readSettings } from '../src/settings.ts'
 import { countCores, machineSpecs, modelName, parseMaxFreq, parseOsRelease, readSpecs } from '../src/specs.ts'
 import { createSshRunner, isSshAlias, parseSshAnswer, parseSshHosts, sshArgs, sshCandidates, sshCommand, SshReader, SSH_INTERVAL_MS, SSH_RETRY_MAX_MS, SSH_RETRY_MS, type SshTarget } from '../src/ssh.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, okResult } from './helpers.ts'
 
 const METRIC = JSON.stringify({ gpu_data: [{ gpu: 0, usage: { gfx_activity: { value: 12, unit: '%' } }, temperature: { edge: { value: 50, unit: 'C' } } }] }, null, 4)
 const STATIC = JSON.stringify([{ gpu: 0, asic: { market_name: 'AMD Radeon Example' }, driver: { version: '6.8.5' } }])
@@ -53,6 +53,7 @@ describe('the setting', () => {
     const { hosts, invalid } = parseSshHosts('Build Box = build, lab=ubuntu@192.0.2.20;\n gpu-box \n, a=b = c')
     assert.deepEqual([...hosts], [['build box', 'build'], ['lab', 'ubuntu@192.0.2.20'], ['gpu-box', 'gpu-box'], ['a=b', 'c']])
     assert.deepEqual(invalid, [])
+    assert.deepEqual([...parseSshHosts('ubuntu@192.0.2.20').hosts], [['192.0.2.20', 'ubuntu@192.0.2.20']], 'user@host alone: the machine named by its host')
     assert.deepEqual([readSettings({}).ssh.hosts.size, readSettings({ sshHosts: 7 }).ssh.hosts.size], [0, 0], 'off unless filled in')
   })
 
@@ -179,7 +180,7 @@ describe('when it runs', () => {
     r.ssh.tick([box(), box({ id: 'env-2', name: 'Other' })], true)
     r.ssh.tick([box()], true)
     await flush()
-    assert.deepEqual([r.calls, r.changed], [['box full'], ['env-1']], 'one call at a time')
+    assert.deepEqual([r.calls, r.changed], [['box full'], ['env-1', 'env-1']], 'linked, then read; one call at a time')
     r.time.advance(SSH_INTERVAL_MS)
     r.ssh.tick([box()], true)
     await flush()
@@ -210,6 +211,16 @@ describe('when it runs', () => {
     }
     assert.equal(r.calls.filter((call) => call === 'box full').length, 3)
     assert.equal(r.calls.length, 8)
+  })
+
+  test('a machine linked to another alias is never told of as not linked', () => {
+    const seen: boolean[] = []
+    const ssh: SshReader = new SshReader({ runner: { run: () => new Promise(() => {}), stop: () => {} }, now: () => 0, onChange: (id) => seen.push(ssh.linked(id)) })
+    for (const setting of ['box = a', 'box = b', '']) {
+      ssh.configure(parseSshHosts(setting).hosts)
+      ssh.tick([box()], true)
+    }
+    assert.deepEqual(seen, [true, true, false])
   })
 
   test('entries that name no machine, or two, are told apart', () => {
@@ -346,7 +357,7 @@ describe('specs', () => {
 describe('merged', () => {
   const NOW = 1_800_000_000_000
   const reading: SshReading = { at: NOW - 5_000, ...parseSshAnswer(FULL)! }
-  const input = (over: Partial<MergeInput> = {}): MergeInput => ({ id: 'e', name: 'Box', kind: 'remote', now: NOW, status: 'online', lastSeenAt: NOW, latencyMs: 1, error: null, health: DEFAULT_HEALTH, ssh: { reading, problem: null }, ...over })
+  const input = (over: Partial<MergeInput> = {}): MergeInput => ({ id: 'e', name: 'Box', kind: 'remote', now: NOW, status: 'online', lastSeenAt: NOW, latencyMs: 1, error: null, health: DEFAULT_HEALTH, ssh: { reading, problem: null, linked: true }, ...over })
 
   test('a basic machine gets its GPUs, their history point and what it is, and stays basic', () => {
     const state = mergeMachine(input())
@@ -355,9 +366,9 @@ describe('merged', () => {
   })
 
   test('an old reading of the GPUs goes, what the machine is stays; offline has neither GPUs nor the problem', () => {
-    const old = mergeMachine(input({ now: NOW + 80_000, ssh: { reading, problem: 'why' } }))
+    const old = mergeMachine(input({ now: NOW + 80_000, ssh: { reading, problem: 'why', linked: true } }))
     assert.deepEqual([old.system, old.specs!.os, old.sshProblem], [undefined, 'Example Linux 1.0', 'why'])
-    const offline = mergeMachine(input({ status: 'offline', ssh: { reading, problem: 'why' } }))
+    const offline = mergeMachine(input({ status: 'offline', ssh: { reading, problem: 'why', linked: true } }))
     assert.deepEqual([offline.system, offline.sshProblem], [undefined, undefined])
   })
 })
@@ -368,7 +379,8 @@ test('from the setting to the snapshot: a headless machine shows its GPU; with n
     const cli = new FakeCli(time, (args) => {
       if (args[0] === 'environment') return okResult(envelope({ environments: [{ id: 'env-a', name: 'Build Box', runtimeId: 'rt-a' }] }))
       if (args[0] === 'diagnostics') return okResult(diagnosticsFor({ collectedAt: time.now() }))
-      return okResult(envelope({ plugins: [] }))
+      // As Orca's headless server answers.
+      return errorResult('runtime_error', 'Plugin service is not available on this runtime')
     })
     const aliases: string[] = []
     let monitor: FleetMonitor | null = null
@@ -395,7 +407,7 @@ test('from the setting to the snapshot: a headless machine shows its GPU; with n
     }
     await flush()
     const box = ((await mounted.request('fleet.snapshot')) as FleetSnapshot).machines.find((m) => m.id === 'env-a')!
-    assert.deepEqual([aliases, box.system?.devices?.[0]?.name], linked ? [['gpu'], 'AMD Radeon Example'] : [[], undefined])
+    assert.deepEqual([aliases, box.system?.devices?.[0]?.name, box.sshAdvised], linked ? [['gpu'], 'AMD Radeon Example', undefined] : [[], undefined, true], 'not linked: the panel says how')
     await (monitor as FleetMonitor | null)?.stop()
   }
 })

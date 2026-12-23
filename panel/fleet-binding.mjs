@@ -818,6 +818,12 @@ function installHintOf(machine, context, mac) {
   }
 }
 
+function sshExample(m, ambiguous) {
+  const name = plainText(m.name || '').trim()
+  const host = /^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$/.test(name) ? name : 'host'
+  return `${ambiguous || !name || /[=,;\n]/.test(name) ? String(m.id) : name} = <user>@${host}`
+}
+
 const PRESSURE_LEVELS = ['normal', 'warning', 'critical']
 const bytesOrNull = (value) => (finite(value) && value >= 0 ? value : null)
 const rateOrNull = (value) => (finite(value) && value >= 0 ? value : null)
@@ -1227,6 +1233,9 @@ function toMachine(m, thresholds, now, context) {
     lastKnown: { cpuPct: newestCpu?.value ?? cpuPct, memPct: newestMem?.value ?? (memReliable ? memPct : null) },
     ...systemOf(m, history, now),
     specs: specsOf(m),
+    /** The line for the setting that would have a headless server read over SSH; null when it is
+     *  linked already, or can run Fleet Monitor. Its id stands in for a name the setting cannot hold. */
+    sshExample: online && m.sshAdvised === true ? sshExample(m, context.ambiguous.has(m.id)) : null,
     /** Why SSH gave nothing, or not all, for a machine linked to an alias. */
     sshProblem: online && typeof m.sshProblem === 'string' && m.sshProblem ? plainText(m.sshProblem).slice(0, 300) : null,
     processes: processSummaryOf(m, m.memory && finite(m.memory.total) ? m.memory.total : null, now)

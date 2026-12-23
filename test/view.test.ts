@@ -877,6 +877,17 @@ describe('GPUs and specs', () => {
     for (const part of ['Example Tower', 'Example Linux 1.0', '6.1.0-test · x64', '16 cores · 32 threads · up to 5.2 GHz', '124 GB shared · driver 6.8.5']) assert.ok(facts.includes(part), `${part} in ${facts}`)
   })
 
+  test('a headless server that is not linked: the very line for the setting', () => {
+    for (const [name, want] of [['192.0.2.20', '192.0.2.20 = <user>@192.0.2.20'], ['Build Box', 'Build Box = <user>@host'], ['a, b', 'env-a = <user>@host']]) {
+      const { root, handle } = mount(viewOf([local(), basic({ name, sshAdvised: true, beacon: { ...basic().beacon, remotePlugin: 'unknown' } })]))
+      handle.show('env-a')
+      assert.ok(section(root, 'ssh-advised').includes(want!), want)
+    }
+    const { root, handle } = mount(viewOf([local(), basic()]))
+    handle.show('env-a')
+    assert.equal(root.querySelector('[data-key="ssh-advised"]'), null)
+  })
+
   test('several GPUs are numbered, and alike ones are one row of the specs', () => {
     const { root, handle } = mount(viewOf([local(), machine({ system: system([DEVICE, { ...DEVICE, index: 1, percent: null as never }]) })]))
     handle.show('env-a')

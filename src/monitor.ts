@@ -307,7 +307,7 @@ export async function startFleetMonitor(orca: WorkerOrca, deps: MonitorDeps): Pr
         const notice = alerts.stopped(event)
         if (notice) void showAlert(notice)
       },
-      ssh: (id) => (ssh ? { reading: ssh.readingOf(id), problem: ssh.problemOf(id) } : null),
+      ssh: (id) => (ssh ? { reading: ssh.readingOf(id), problem: ssh.problemOf(id), linked: ssh.linked(id) } : null),
       log: (message) => logOnce(message.split(':')[0] ?? message, message)
     },
     settings

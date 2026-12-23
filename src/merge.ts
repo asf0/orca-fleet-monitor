@@ -65,7 +65,9 @@ export type MergeInput = {
   orcaVersion?: string | null
   /** What SSH gave for it (src/ssh.ts), where the person linked it to an alias, and why it gave
    *  nothing or not all. Used only while the machine's own Fleet Monitor says nothing. */
-  ssh?: { reading: SshReading | null; problem: string | null } | null
+  ssh?: { reading: SshReading | null; problem: string | null; linked: boolean } | null
+  /** Its Orca runs no plugins (the headless server). */
+  noPlugins?: boolean
 }
 
 /** A last-known largest process older than this is no longer shown. */
@@ -254,6 +256,7 @@ export function mergeMachine(input: MergeInput): MachineState {
   const specs = known?.specs ?? ssh?.reading?.specs ?? null
   if (specs) state.specs = specs
   if (ssh?.problem && online) state.sshProblem = ssh.problem
+  if (ssh && !ssh.linked && input.noPlugins && online) state.sshAdvised = true
   state.processes = processAvailability(input, fresh)
   state.health = assessHealth({ online, cpu, memory }, input.health, input.memoryRules)
   const lost = input.kind === 'remote' ? (input.lost ?? null) : null

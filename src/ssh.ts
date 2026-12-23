@@ -45,7 +45,8 @@ export function isSshAlias(value: unknown): value is string {
 
 /**
  * The setting's text, `machine = alias` with commas, semicolons or new lines between, as aliases by
- * machine (its name in Orca, lower case, or its id). A name alone is its own alias. `invalid` has
+ * machine (its name in Orca, lower case, or its id). An alias alone stands for the machine of that
+ * name, `user@host` for the one named `host`. `invalid` has
  * the entries that name no machine or an alias ssh may not be given.
  */
 export function parseSshHosts(text: unknown): { hosts: Map<string, string>; invalid: string[] } {
@@ -56,7 +57,7 @@ export function parseSshHosts(text: unknown): { hosts: Map<string, string>; inva
     if (!entry || hosts.size >= COUNT_LIMITS.environments) continue
     // An alias holds no `=`, a machine's name may.
     const at = entry.lastIndexOf('=')
-    const machine = (at === -1 ? entry : entry.slice(0, at)).trim().toLowerCase()
+    const machine = (at === -1 ? entry.slice(entry.lastIndexOf('@') + 1) : entry.slice(0, at)).trim().toLowerCase()
     const alias = at === -1 ? entry : entry.slice(at + 1).trim()
     if (machine && isSshAlias(alias)) hosts.set(machine, alias)
     else invalid.push(clipText(entry, TEXT_LIMITS.label))
@@ -252,15 +253,21 @@ export class SshReader {
   tick(targets: readonly SshTarget[], active: boolean): void {
     if (this.stopped) return
     const aliases = this.aliasesOf(targets)
+    // Told only once every slot is as it should be: a machine linked to another alias is never
+    // seen without one.
+    const changed = new Set<string>()
     for (const [id, slot] of this.slots) {
       if (aliases.get(id) === slot.alias) continue
       // Unlinked, linked to another alias, or no longer paired: nothing it said stands.
       this.slots.delete(id)
-      if (targets.some((target) => target.id === id)) this.onChange(id)
+      if (targets.some((target) => target.id === id)) changed.add(id)
     }
     for (const [id, alias] of aliases) {
-      if (!this.slots.has(id)) this.slots.set(id, { alias, due: 0, failures: 0, running: false, problem: null, answer: null, at: 0, fullAt: Number.NEGATIVE_INFINITY, unnamed: 0 })
+      if (this.slots.has(id)) continue
+      changed.add(id)
+      this.slots.set(id, { alias, due: 0, failures: 0, running: false, problem: null, answer: null, at: 0, fullAt: Number.NEGATIVE_INFINITY, unnamed: 0 })
     }
+    for (const id of changed) this.onChange(id)
     if (!active) return
     const now = this.now()
     const due = targets.flatMap(({ id, wanted }) => {
@@ -286,6 +293,11 @@ export class SshReader {
     if (!slot?.answer) return null
     const { specs, host, devices } = slot.answer
     return { at: slot.at, specs, host, devices }
+  }
+
+  /** Whether the person linked this machine to an alias. */
+  linked(id: string): boolean {
+    return this.slots.has(id)
   }
 
   problemOf(id: string): string | null {

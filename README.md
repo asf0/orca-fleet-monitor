@@ -145,6 +145,7 @@ gpu-box = gpu-box, lab = ubuntu@192.168.1.20
 - Connect to each machine once from a terminal first (`ssh gpu-box`). Fleet Monitor never accepts a new key for that machine and never answers a password prompt, so you need a key that works without typing anything, from a file or your key agent. (A jump host in your `~/.ssh/config` goes by that file's own rules.)
 - It is read about every 15 seconds, only while a panel is open, and only while that machine has no Fleet Monitor of its own sending readings. The machine stays at the basic level, and CPU and memory still come from Orca.
 - For an AMD GPU, install `amd-smi` there and add your user to the `render` and `video` groups.
+- An entry without `=` stands for the machine of that name: `ubuntu@192.168.1.20` for one that Orca calls `192.168.1.20`.
 - If two paired machines have the same name, use the id `orca environment list` shows instead.
 - When it does not work, the machine's detail says why. It is tried again after a minute, then less and less often, or after 10 minutes when the key or the host key was refused, and at once when you save the settings. An entry that is not the name of one paired machine is noted in the plugin's log (`orca plugin logs`).
 

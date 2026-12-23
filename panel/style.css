@@ -699,6 +699,19 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The setting's line for a headless server, under why it is needed. */
+.fm-notice > p {
+  margin: 0;
+}
+.fm-notice > p + p {
+  margin-top: 6px;
+}
+.fm-notice code {
+  font-family: var(--fm-mono);
+  color: var(--fm-fg);
+  white-space: pre-wrap;
+}
+
 /* --- detail ------------------------------------------------------------------------------------ */
 
 .fm-top--detail {

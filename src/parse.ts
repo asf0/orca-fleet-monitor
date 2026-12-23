@@ -193,6 +193,12 @@ export type RemotePluginInfo = {
 
 const READABLE_STATUSES = ['running', 'idle']
 
+/** Whether a machine's Orca says it has no plugins at all, as its headless server does ("Plugin
+ *  service is not available on this runtime"), rather than that the list could not be read now. */
+export function hasNoPlugins(envelope: Envelope): boolean {
+  return !envelope.ok && /not available on this runtime/i.test(envelope.message)
+}
+
 /**
  * Where Fleet Monitor lives on a machine, from `orca plugin list --json`. The key differs by how
  * it was installed (`<owner>.fleet-monitor` from Git, `local.fleet-monitor` from a folder), so
